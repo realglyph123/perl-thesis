@@ -1,0 +1,12 @@
+# Data is downloaded and regenerated, never committed (see README)
+data/*
+!data/SHA256SUMS
+
+# Manuscript stays out of the repo
+*.pdf
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store

@@ -1,0 +1,79 @@
+# PERL: Prompt Evolution as a Prior for Reinforcement Learning
+
+Thesis experiment code: GEPA prompt evolution (Stage 1) as the starting prompt for GRPO training (Stage 2) on Qwen3-4B, for tool-augmented multi-hop question answering on HotpotQA and MuSiQue.
+
+Four conditions share one checkpoint and one retrieval environment:
+
+| | Condition | Prompt | Weights |
+|---|---|---|---|
+| A | PERL (proposed) | GEPA-evolved | GRPO-trained |
+| B | GEPA only | GEPA-evolved | unchanged |
+| C | GRPO only | seed | GRPO-trained |
+| D | Zero-shot baseline | seed | unchanged |
+
+Evaluation: Joint EM / Joint F1 on a fixed test set, Wilcoxon signed-rank tests (PERL vs. each), plus sample and rollout counts.
+
+## Setup
+
+Requires Python 3.11 (`brew install python@3.11` on macOS).
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+## Data
+
+Data is not committed. Download the raw benchmarks (~610 MB) and regenerate the processed splits (~7 s):
+
+```bash
+./scripts/download_data.sh
+.venv/bin/python -m perl.data.preprocess --seeds 0 1 2
+```
+
+Preprocessing is deterministic. Check that your files match everyone else's:
+
+```bash
+cd data/processed && shasum -a 256 -c ../SHA256SUMS
+```
+
+Output in `data/processed/`:
+
+| File | Contents |
+|---|---|
+| `corpus.jsonl` | 255,600 unique paragraphs `{doc_id, title, text}` for the retrieval tool |
+| `test.jsonl` | 3,898 held-out questions (fixed across seeds) |
+| `seed{k}/train.jsonl` | 29,577 questions |
+| `seed{k}/val.jsonl` | 8,450 questions |
+| `stats.json` | counts and settings |
+
+Question records: `{id, source, stratum, question, answer, supporting_facts: [doc_id, ...]}`
+
+### Design decisions (differ from the manuscript draft)
+
+- **Working dataset:** 20% of HotpotQA (distractor, stratified by type and level) + all of MuSiQue-Ans = 41,925 questions.
+- **Test set = official dev splits** (20% of HotpotQA dev + MuSiQue-Ans dev). MuSiQue's dev set was built to avoid sub-question overlap with train, so a random re-split would leak. Only train/val (70:20) are re-shuffled per cross-validation seed.
+- **Supporting facts are paragraph-level** and identified by `doc_id` (hash of title + text). MuSiQue has no sentence-level labels, and its titles repeat within a question.
+- **`stratum`** (HotpotQA type-level, MuSiQue hop count) is kept for stratified splitting and per-hop analysis.
+- **Answer aliases are dropped**, per the manuscript.
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q tests
+```
+
+## Layout
+
+```
+perl/data/preprocess.py   preprocessing module (Ch. IV B.1)
+scripts/                  data download
+tests/                    unit + output-consistency tests
+```
+
+Planned: `perl/retrieval/`, `perl/harness/`, `perl/eval/`, `perl/conditions/`.
+
+## Data sources
+
+- HotpotQA — Yang et al. (2018), CC BY-SA 4.0, via [hotpotqa/hotpot_qa](https://huggingface.co/datasets/hotpotqa/hotpot_qa)
+- MuSiQue — Trivedi et al. (2022), CC BY 4.0, via [bdsaglam/musique](https://huggingface.co/datasets/bdsaglam/musique)
