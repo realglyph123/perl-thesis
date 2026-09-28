@@ -24,10 +24,36 @@ python3.11 -m venv .venv
 
 ## Data
 
-Data is not committed. Download the raw benchmarks (~610 MB) and regenerate the processed splits (~7 s):
+Data is not committed. Everyone downloads the raw benchmarks from Hugging Face and regenerates the processed splits locally.
+
+**1. Download the datasets** (~610 MB into `data/raw/`, run from the repo root after Setup):
 
 ```bash
 ./scripts/download_data.sh
+```
+
+This runs the two commands below. You can also run them yourself:
+
+```bash
+.venv/bin/hf download hotpotqa/hotpot_qa --repo-type dataset --include "distractor/*" --local-dir data/raw/hotpotqa
+.venv/bin/hf download bdsaglam/musique --repo-type dataset --include "musique_ans_v1.0_*" --local-dir data/raw/musique
+```
+
+You should end up with:
+
+```
+data/raw/hotpotqa/distractor/train-00000-of-00002.parquet
+data/raw/hotpotqa/distractor/train-00001-of-00002.parquet
+data/raw/hotpotqa/distractor/validation-00000-of-00001.parquet
+data/raw/musique/musique_ans_v1.0_train.jsonl
+data/raw/musique/musique_ans_v1.0_dev.jsonl
+```
+
+No Hugging Face account or login is needed; both datasets are public.
+
+**2. Build the processed splits** (~7 s):
+
+```bash
 .venv/bin/python -m perl.data.preprocess --seeds 0 1 2
 ```
 
