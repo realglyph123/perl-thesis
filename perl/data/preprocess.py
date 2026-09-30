@@ -11,6 +11,10 @@ Deviations from the manuscript, agreed 2026-09-28:
   * Supporting facts are paragraph-level for both datasets and identified by a
     doc_id (hash of title + text), because MuSiQue titles are not unique and
     MuSiQue has no sentence-level labels.
+  * MuSiQue answer aliases are kept (answer_aliases; empty for HotpotQA) so answer
+    matching follows the official MuSiQue evaluation.
+  * HotpotQA type/level and MuSiQue hop count are kept as `stratum`, used for
+    stratified partitioning and per-hop analysis.
 
 Outputs (data/processed/):
   corpus.jsonl             {doc_id, title, text}  unique paragraphs for retrieval
@@ -18,7 +22,7 @@ Outputs (data/processed/):
   seed{k}/train.jsonl      per cross-validation seed
   seed{k}/val.jsonl
   stats.json
-Question records: {id, source, stratum, question, answer, supporting_facts: [doc_id]}
+Question records: {id, source, stratum, question, answer, answer_aliases, supporting_facts: [doc_id]}
 
 Usage: python -m perl.data.preprocess --seeds 0 1 2
 """
@@ -63,6 +67,7 @@ def convert_hotpot(row, missing):
         "stratum": f"{row['type']}-{row['level']}",
         "question": row["question"],
         "answer": row["answer"],
+        "answer_aliases": [],  # HotpotQA has none
         "supporting_facts": support,
     }
     return record, paragraphs
@@ -87,6 +92,7 @@ def convert_musique(row, missing):
         "stratum": row["id"].split("__")[0],  # 2hop, 3hop1, ...
         "question": row["question"],
         "answer": row["answer"],
+        "answer_aliases": [a for a in dict.fromkeys(row["answer_aliases"]) if a != row["answer"]],
         "supporting_facts": list(dict.fromkeys(support)),
     }
     return record, paragraphs
