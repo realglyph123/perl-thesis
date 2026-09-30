@@ -73,16 +73,17 @@ Output in `data/processed/`:
 | `seed{k}/val.jsonl` | 8,450 questions |
 | `stats.json` | counts and settings |
 
-Question records: `{id, source, stratum, question, answer, answer_aliases, supporting_facts: [doc_id, ...]}`
+Question records: `{id, source, question, answer, supporting_facts: [doc_id, ...]}`
 
 ### Design decisions (differ from the manuscript draft)
 
 - **Working dataset:** 20% of HotpotQA (distractor, stratified by type and level) + all of MuSiQue-Ans = 41,925 questions.
 - **Test set = official dev splits** (20% of HotpotQA dev + MuSiQue-Ans dev). MuSiQue's dev set was built to avoid sub-question overlap with train, so a random re-split would leak. Only train/val (70:20) are re-shuffled per cross-validation seed.
 - **Supporting facts are paragraph-level** and identified by `doc_id` (hash of title + text). MuSiQue has no sentence-level labels, and its titles repeat within a question.
-- **`stratum`** (HotpotQA type-level, MuSiQue hop count) is kept for stratified splitting and per-hop analysis.
-- **Answer aliases are kept** (`answer_aliases`: MuSiQue's aliases, empty for HotpotQA). Joint EM/F1 takes the best match over the gold answer and its aliases, as in the official MuSiQue evaluation.
-- **Removed:** MuSiQue's answerability annotation (every MuSiQue-Ans question is answerable) and all other fields not listed above.
+
+### Removed fields (as in the manuscript, B.1.a)
+
+HotpotQA's question type and difficulty labels and MuSiQue's answer aliases and answerability annotation are removed. Type/level and MuSiQue hop count are used internally to stratify sampling and splitting, but are not written to the output. MuSiQue hop count can still be read from the `id` (e.g. `musique_2hop__...`) for per-hop analysis.
 
 ## Tests
 

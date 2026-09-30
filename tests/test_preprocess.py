@@ -28,7 +28,7 @@ def musique_row(duplicate_title=False):
             {"idx": 2, "title": t, "paragraph_text": "second", "is_supporting": True},
         ],
         "question_decomposition": [{"paragraph_support_idx": 2}, {"paragraph_support_idx": 0}],
-        "answer_aliases": ["A", "Alias", "Alias"],
+        "answer_aliases": ["Alias"],
     }
 
 
@@ -58,11 +58,9 @@ def test_musique_support_follows_hop_order():
     assert record["stratum"] == "2hop"
 
 
-def test_answer_aliases_kept_for_musique_and_empty_for_hotpot():
+def test_answer_aliases_are_removed():
     musique, _ = convert_musique(musique_row(), Counter())
-    hotpot, _ = convert_hotpot(hotpot_row(), Counter())
-    assert musique["answer_aliases"] == ["Alias"]  # deduplicated, gold answer excluded
-    assert hotpot["answer_aliases"] == []
+    assert "answer_aliases" not in musique
 
 
 def fake_records(n):
@@ -93,4 +91,5 @@ def test_processed_outputs_are_consistent():
         ids = [{r["id"] for r in rows} for rows in (train, val, test)]
         assert not (ids[0] & ids[1] or ids[0] & ids[2] or ids[1] & ids[2])
         for r in train + val + test:
+            assert set(r) == {"id", "source", "question", "answer", "supporting_facts"}  # manuscript B.1.a
             assert r["supporting_facts"] and set(r["supporting_facts"]) <= corpus
