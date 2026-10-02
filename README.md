@@ -85,6 +85,24 @@ Question records: `{id, source, question, answer, supporting_facts: [doc_id, ...
 
 HotpotQA's question type and difficulty labels and MuSiQue's answer aliases and answerability annotation are removed. Type/level and MuSiQue hop count are used internally to stratify sampling and splitting, but are not written to the output. MuSiQue hop count can still be read from the `id` (e.g. `musique_2hop__...`) for per-hop analysis.
 
+## Retrieval
+
+Build the BM25 index once after preprocessing (~30 s, ~230 MB in `data/index/bm25/`):
+
+```bash
+.venv/bin/python -m perl.retrieval
+```
+
+```python
+from perl.retrieval import Retriever
+
+retriever = Retriever.load()                  # data/index/bm25
+hits = retriever.search("Who directed Ghosts of Mississippi?", k=8)
+# [{"doc_id": ..., "title": ..., "text": ..., "score": ...}, ...] best first
+```
+
+Paragraphs are indexed as title + text, lowercased, with English stopwords removed and Snowball stemming. A search returns only paragraphs that share a term with the query, so it can return fewer than `k` hits, or none.
+
 ## Tests
 
 ```bash
@@ -95,11 +113,12 @@ HotpotQA's question type and difficulty labels and MuSiQue's answer aliases and 
 
 ```
 perl/data/preprocess.py   preprocessing module (Ch. IV B.1)
+perl/retrieval/           BM25 retrieval tool
 scripts/                  data download
 tests/                    unit + output-consistency tests
 ```
 
-Planned: `perl/retrieval/`, `perl/harness/`, `perl/eval/`, `perl/conditions/`.
+Planned: `perl/harness/`, `perl/eval/`, `perl/conditions/`.
 
 ## Data sources
 
