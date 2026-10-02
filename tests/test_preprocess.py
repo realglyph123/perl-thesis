@@ -7,6 +7,7 @@ import pytest
 from perl.data.preprocess import (
     OUT, convert_hotpot, convert_musique, doc_id, stratified_sample, stratified_split,
 )
+from perl.tracking.runLogger import RunLog, answer_with_model
 
 
 def hotpot_row():
@@ -79,6 +80,44 @@ def test_split_is_disjoint_deterministic_and_seed_dependent():
 def test_sample_keeps_stratum_proportions():
     sample = stratified_sample(fake_records(540), 0.2, seed=0)
     assert Counter(r["stratum"] for r in sample) == {"k0": 36, "k1": 36, "k2": 36}
+
+
+def test_answer_with_model_accepts_custom_pretrained_llm(monkeypatch):
+    seen = {}
+
+    class FakeLLM:
+        def __init__(self, model, trust_remote_code):
+            seen["model"] = model
+            seen["trust_remote_code"] = trust_remote_code
+
+        def generate(self, prompts, params):
+            seen["prompts"] = prompts
+            seen["params"] = params
+            return [type("Result", (), {"outputs": [type("Output", (), {"text": "custom answer"})()]})()]
+
+    def fake_loader(model_name, *, trust_remote_code):
+        return FakeLLM(model_name, trust_remote_code)
+
+    monkeypatch.setattr("perl.tracking.runLogger._load_vllm_llm", fake_loader)
+    assert answer_with_model("hello", model_name="meta-llama/Llama-3.1-8B-Instruct") == "custom answer"
+    assert seen["model"] == "meta-llama/Llama-3.1-8B-Instruct"
+
+
+def test_runlog_tracks_samples_rollouts_and_plateau(tmp_path):
+    log = RunLog("PERL", "train", 0, str(tmp_path))
+    log.add(samples=5, rollouts=2)
+    assert log.samples == 5
+    assert log.rollouts == 2
+
+    assert log.validation(step=1, joint_f1=0.80) is False
+    assert log.validation(step=2, joint_f1=0.80) is False
+    assert log.validation(step=3, joint_f1=0.80) is False
+    assert log.validation(step=4, joint_f1=0.80) is True
+
+    records = [json.loads(line) for line in (tmp_path / "PERL-train-seed0.jsonl").read_text().splitlines()]
+    assert any(r["event"] == "samples_seen" for r in records)
+    assert any(r["event"] == "rollouts_consumed" for r in records)
+    assert any(r["event"] == "validation_score" for r in records)
 
 
 @pytest.mark.skipif(not (OUT / "test.jsonl").exists(), reason="run preprocessing first")
