@@ -12,10 +12,9 @@ Deviations from the manuscript, agreed 2026-09-28:
     doc_id (hash of title + text), because MuSiQue titles are not unique and
     MuSiQue has no sentence-level labels.
 
-As in the manuscript (B.1.a), dataset-exclusive fields are removed from the output,
-including HotpotQA's type/difficulty labels and MuSiQue's answer aliases and
-answerability flag. Type/level (HotpotQA) and hop count (MuSiQue) are used only
-internally, as `stratum`, to stratify sampling and splitting.
+The output retains `stratum` for dataset descriptives. HotpotQA type/level and
+MuSiQue hop count are encoded in `stratum`. MuSiQue answer aliases and the
+answerability flag remain excluded, per Mark's instruction on 2026-10-02.
 
 Outputs (data/processed/):
   corpus.jsonl             {doc_id, title, text}  unique paragraphs for retrieval
@@ -23,7 +22,7 @@ Outputs (data/processed/):
   seed{k}/train.jsonl      per cross-validation seed
   seed{k}/val.jsonl
   stats.json
-Question records: {id, source, question, answer, supporting_facts: [doc_id]}
+Question records: {id, source, stratum, question, answer, supporting_facts: [doc_id]}
 
 Usage: python -m perl.data.preprocess --seeds 0 1 2
 """
@@ -162,14 +161,10 @@ def collect_corpus(records):
     return corpus
 
 
-INTERNAL_FIELDS = {"stratum"}  # used for stratification only; not part of the unified format
-
-
 def write_jsonl(path, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
         for r in rows:
-            r = {k: v for k, v in r.items() if k not in INTERNAL_FIELDS}
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 

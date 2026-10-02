@@ -91,5 +91,6 @@ def test_processed_outputs_are_consistent():
         ids = [{r["id"] for r in rows} for rows in (train, val, test)]
         assert not (ids[0] & ids[1] or ids[0] & ids[2] or ids[1] & ids[2])
         for r in train + val + test:
-            assert set(r) == {"id", "source", "question", "answer", "supporting_facts"}  # manuscript B.1.a
+            expected = {"id", "source", "stratum", "question", "answer", "supporting_facts"}
+            assert set(r) == expected  # Sprint 1 shared evaluation format
             assert r["supporting_facts"] and set(r["supporting_facts"]) <= corpus

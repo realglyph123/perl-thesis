@@ -73,7 +73,7 @@ Output in `data/processed/`:
 | `seed{k}/val.jsonl` | 8,450 questions |
 | `stats.json` | counts and settings |
 
-Question records: `{id, source, question, answer, supporting_facts: [doc_id, ...]}`
+Question records: `{id, source, stratum, question, answer, supporting_facts: [doc_id, ...]}`
 
 ### Design decisions (differ from the manuscript draft)
 
@@ -83,7 +83,52 @@ Question records: `{id, source, question, answer, supporting_facts: [doc_id, ...
 
 ### Removed fields (as in the manuscript, B.1.a)
 
-HotpotQA's question type and difficulty labels and MuSiQue's answer aliases and answerability annotation are removed. Type/level and MuSiQue hop count are used internally to stratify sampling and splitting, but are not written to the output. MuSiQue hop count can still be read from the `id` (e.g. `musique_2hop__...`) for per-hop analysis.
+HotpotQA's original type and difficulty fields and MuSiQue's answer aliases and answerability annotation are removed. Type/level and MuSiQue hop count are retained as `stratum` for stratification and dataset descriptives. Per Mark's instruction on October 2, 2026, answer scoring uses the canonical answer only; this overrides the sprint plan's alias requirement.
+
+If your processed data predates the evaluation module, regenerate it to retain `stratum`, then verify the updated `data/SHA256SUMS`. Question membership, answers, split assignments, and the paragraph corpus are unchanged.
+
+## Evaluation (Mark)
+
+The harness imports the sprint interface:
+
+```python
+from perl.eval import score
+
+metrics = score({"answer": "London", "cited": ["doc1", "doc2"]}, gold_record)
+# ans_em, ans_f1, sp_em, sp_f1, joint_em, joint_f1 (all on the 0-1 scale)
+```
+
+Predictions are JSONL records with `id`, `answer`, and `cited` (paragraph `doc_id` values). Score a run against the corresponding validation or test split:
+
+```bash
+.venv/bin/python -m perl.eval.joint_metrics \
+  --gold data/processed/test.jsonl \
+  --predictions results/PERL_predictions.jsonl \
+  --output results/PERL_scores.jsonl
+```
+
+Missing predictions score as empty and remain in the denominator; duplicate or unknown question IDs fail validation. Citation duplicates are ignored, and unknown cited paragraphs count as false positives.
+
+After scoring all four conditions against the same examples, generate paired tests and performance tables:
+
+```bash
+.venv/bin/python -m perl.eval.stats \
+  --condition PERL=results/PERL_scores.jsonl \
+  --condition GEPA=results/GEPA_scores.jsonl \
+  --condition GRPO=results/GRPO_scores.jsonl \
+  --condition zero-shot=results/zero-shot_scores.jsonl \
+  --output results/comparison.json
+```
+
+This produces JSON, a Markdown report, and CSV tables for per-example scores, mean/sample-SD aggregates, and statistical tests. IDs are aligned explicitly. The default is two-sided Wilcoxon with zero differences discarded, continuity correction for the normal approximation, and Holm correction over all six tests (three baselines times two metrics), at alpha=0.05. SD is across examples, not across training seeds; run each seed separately. Use `--metrics joint_f1` for a deliberately restricted single-metric family. The family must be selected before inspecting results.
+
+Generate Chapter IV dataset descriptives:
+
+```bash
+.venv/bin/python -m perl.eval.descriptives --output-dir docs/evaluation
+```
+
+See [dataset tables](docs/evaluation/dataset_descriptives.md), [module handoff and conventions](docs/evaluation/README.md), and [Chapter IV draft](docs/evaluation/chapter_iv_draft.md). Model performance tables require actual harness predictions; generated dataset counts are not experimental performance results.
 
 ## Tests
 
@@ -95,11 +140,13 @@ HotpotQA's question type and difficulty labels and MuSiQue's answer aliases and 
 
 ```
 perl/data/preprocess.py   preprocessing module (Ch. IV B.1)
+perl/eval/               scorer, paired statistics, dataset descriptives (Mark)
+docs/evaluation/         dataset tables and Chapter IV draft
 scripts/                  data download
 tests/                    unit + output-consistency tests
 ```
 
-Planned: `perl/retrieval/`, `perl/harness/`, `perl/eval/`, `perl/conditions/`.
+Planned: `perl/retrieval/`, `perl/harness/`, `perl/conditions/`.
 
 ## Data sources
 
