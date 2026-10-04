@@ -81,9 +81,10 @@ def ablation(max_steps: int, minutes: float = 45, gpu: str = "l4", tag: str = "r
 
 
 @app.local_entrypoint()
-def depth(max_steps: int = 60, minutes: float = 18, gpu: str = "a100", tag: str = "depth1"):
+def depth(max_steps: int = 60, minutes: float = 18, gpu: str = "a100", tag: str = "depth1",
+          arms: str = "current,productive,productive_t1"):
     """Search-depth A/B: current reward / + 0.2 productive searches / same at temperature 1.0."""
     fn = train_arm.with_options(**{**GPUS[gpu], "timeout": 25 * 60})
-    arms = ["current", "productive", "productive_t1"]
+    arms = arms.split(",")
     for summary in fn.starmap([(arm, max_steps, minutes, tag, gpu, "search-depth") for arm in arms]):
         print(summary)
