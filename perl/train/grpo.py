@@ -41,9 +41,16 @@ SHARED = {
     "seed": 0,
 }
 
-# Generation with vLLM on the same GPU as training; sleep mode frees vLLM's memory while training.
-VLLM = {"use_vllm": True, "vllm_mode": "colocate", "vllm_enable_sleep_mode": True,
-        "vllm_gpu_memory_utilization": 0.55, "vllm_max_model_length": 3072}
+# Hardware profiles: same algorithm (10 rollouts per optimizer step, 4 questions x G per generation round,
+# 2 updates per round), different memory layout.
+PROFILES = {
+    # 24 GB: plain transformers generation; colocated vLLM had to swap weights every round and was slower.
+    "l4": {},
+    # 80 GB: vLLM and the trained model both stay resident; 5 sequences per micro-batch.
+    "a100": {"use_vllm": True, "vllm_mode": "colocate", "vllm_gpu_memory_utilization": 0.3,
+             "vllm_max_model_length": 3072, "per_device_train_batch_size": 5,
+             "gradient_accumulation_steps": 2, "steps_per_generation": 4},
+}
 
 LORA = {"r": 16, "lora_alpha": 32, "lora_dropout": 0.0, "target_modules": "all-linear", "task_type": "CAUSAL_LM"}
 

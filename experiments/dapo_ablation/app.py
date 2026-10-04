@@ -1,7 +1,7 @@
 """DAPO-component ablation on Modal (one L4 per arm). Budget: $5 total.
 
   modal run experiments/dapo_ablation/app.py::prepare           # CPU: download the model into a volume
-  modal run experiments/dapo_ablation/app.py::smoke             # L4: 2 steps of the baseline arm, measures speed
+  modal run experiments/dapo_ablation/app.py::smoke --gpu a100  # 4 steps of the baseline arm, measures speed
   modal run --detach experiments/dapo_ablation/app.py::ablation --max-steps N --minutes M   # L4 x 4, in parallel
 
 --detach keeps the run alive if the local client disconnects; metrics are written per step to
@@ -30,6 +30,8 @@ image = (
 VOLUMES = {"/data": data, "/hf": hf_cache, "/runs": runs}
 TRAIN = "/data/processed/seed0/train.jsonl"
 GPU_KW = {"gpu": "L4", "cpu": 2.0, "memory": 16384}
+GPUS = {"l4": {"gpu": "L4", "cpu": 2.0, "memory": 16384},
+        "a100": {"gpu": "A100-80GB", "cpu": 4.0, "memory": 32768}}
 
 
 @app.function(image=image, volumes=VOLUMES, cpu=2.0, memory=4096, timeout=30 * 60)
@@ -43,12 +45,14 @@ def download_model():
 
 
 @app.function(image=image, volumes=VOLUMES, timeout=60 * 60, **GPU_KW)
-def train_arm(arm: str, max_steps: int, minutes: float, tag: str):
+def train_arm(arm: str, max_steps: int, minutes: float, tag: str, profile: str = "l4"):
     import torch
-    from perl.train.grpo import VLLM, train
+    from perl.train.grpo import PROFILES, train
 
     out = f"/runs/dapo-ablation/{tag}/{arm}"
-    summary = train(arm, TRAIN, out, max_steps=max_steps, minutes=minutes, flush=runs.commit, **VLLM)
+    summary = train(arm, TRAIN, out, max_steps=max_steps, minutes=minutes, flush=runs.commit,
+                    **PROFILES[profile])
+    summary["profile"] = profile
     summary["gpu"] = torch.cuda.get_device_name(0)
     summary["peak_gpu_memory_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 1)
     runs.commit()
@@ -61,12 +65,14 @@ def prepare():
 
 
 @app.local_entrypoint()
-def smoke():
-    print(train_arm.remote("baseline", max_steps=4, minutes=12, tag="smoke-vllm"))
+def smoke(gpu: str = "l4"):
+    fn = train_arm.with_options(**GPUS[gpu])
+    print(fn.remote("baseline", max_steps=4, minutes=12, tag=f"smoke-{gpu}", profile=gpu))
 
 
 @app.local_entrypoint()
-def ablation(max_steps: int, minutes: float = 45):
+def ablation(max_steps: int, minutes: float = 45, gpu: str = "l4", tag: str = "run2"):
+    fn = train_arm.with_options(**GPUS[gpu])
     arms = ["baseline", "clip_higher", "token_loss", "both"]
-    for summary in train_arm.starmap([(arm, max_steps, minutes, "run2") for arm in arms]):
+    for summary in fn.starmap([(arm, max_steps, minutes, tag, gpu) for arm in arms]):
         print(summary)
