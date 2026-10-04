@@ -24,6 +24,7 @@ METRICS = [
     ("perl/ans_f1", "answer F1"),
     ("perl/evidence_recall", "evidence recall"),
     ("perl/searches", "searches per rollout"),
+    ("perl/productive_searches", "productive searches per rollout"),
     ("completions/mean_length", "completion tokens (model only)"),
 ]
 
@@ -51,8 +52,9 @@ def last_attempt(rows):
 def main(root):
     root = Path(root)
     # log.jsonl is written every step, so it also covers runs that were cut short.
+    names = [a for a in ARMS if (root / a).exists()] or sorted(d.name for d in root.iterdir() if d.is_dir())
     arms = {a: last_attempt([json.loads(line) for line in open(root / a / "log.jsonl")])
-            for a in ARMS if (root / a / "log.jsonl").exists()}
+            for a in names if (root / a / "log.jsonl").exists()}
     print("steps logged: " + ", ".join(f"{a} {max(h['step'] for h in arms[a])}" for a in arms))
     print("train minutes: " + ", ".join(f"{a} {(arms[a][-1]['time'] - arms[a][0]['time']) / 60:.0f}" for a in arms) + "\n")
     print(f"{'metric (first third -> last third)':46s}" + "".join(f"{a:>22s}" for a in arms))
