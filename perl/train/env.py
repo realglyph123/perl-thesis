@@ -37,10 +37,10 @@ class SearchEnv:
         return None
 
     def search(self, query: str) -> str:
-        """Search a collection of Wikipedia paragraphs. Returns up to 8 paragraphs, each starting with its ID in square brackets and its title.
+        """Search a collection of Wikipedia paragraphs for evidence. Each call runs one query; call it again with new queries to gather more evidence. Returns up to 8 paragraphs, each starting with its ID in square brackets, followed by its title.
 
         Args:
-            query: The search query.
+            query: One focused search query.
         """
         if self.searches >= MAX_SEARCHES:
             return LIMIT_REACHED
