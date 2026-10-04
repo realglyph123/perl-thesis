@@ -56,7 +56,7 @@ def main():
     parser.add_argument("--split", choices=["train", "val", "test"], default="val")
     parser.add_argument("--seed", type=int, default=0, help="cross-validation seed (train/val)")
     parser.add_argument("--n", type=int, default=50, help="questions to sample; 0 = all")
-    parser.add_argument("--batch", type=int, default=8, help="questions run in lockstep")
+    parser.add_argument("--batch", type=int, default=5, help="questions run in lockstep (10 ran out of memory on a 16 GB Mac)")
     parser.add_argument("--model", default=None, help="MLX model repo (default: 4-bit Qwen3-4B-Instruct-2507)")
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--out", required=True)
