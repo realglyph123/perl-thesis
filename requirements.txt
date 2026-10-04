@@ -1,4 +1,6 @@
+bm25s==0.3.11
 huggingface_hub==2.0.0
 pandas==3.0.6
 pyarrow==25.0.1
+PyStemmer==3.1.0
 pytest==9.1.1
