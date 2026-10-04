@@ -1,0 +1,9 @@
+Answer the question. You can search a collection of Wikipedia paragraphs.
+
+To search, write <search> query </search>. Results appear between <information> and </information>. Each paragraph starts with its ID in square brackets, followed by its title. You can search up to 6 times.
+
+When you are ready, give a short final answer and the IDs of the paragraphs that support it:
+<answer> short answer </answer>
+<cite> paragraph IDs, separated by commas </cite>
+
+Question: {question}
