@@ -46,3 +46,11 @@ Risk to check: Joint F1 is 0 unless both the answer and the citations overlap wi
 At most 6 searches per rollout, top-k = 8 per search. Six searches of about 900 tokens each give roughly 6–7k tokens per rollout at most. After the 6th search, a further `<search>` returns `<information>Search limit reached. Give your final answer now.</information>`.
 
 The limit is above MuSiQue's maximum of 4 hops, leaving room for retries. GPU cost scales with the searches actually used, so GRPO steps must be sized to the $300 Modal budget with this in mind.
+
+## 5. Model checkpoint
+
+[`Qwen/Qwen3-4B-Instruct-2507`](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507), the non-thinking variant, for all four conditions. It produces no `<think>` blocks; any reasoning appears as free text between the tags, as in ReAct.
+
+The manuscript names the model as both "Qwen3-4B" and "Qwen3-4B-Instruct" (Ch. III C.3, C.5; Appendix A). This checkpoint matches the specific mentions. Avoid `Qwen/Qwen3-4B`, a hybrid model with thinking mode on by default, which adds long reasoning traces and GPU cost per rollout.
+
+Manuscript follow-up: use the full name "Qwen3-4B-Instruct-2507" once in Ch. III and state that thinking mode is not used.
