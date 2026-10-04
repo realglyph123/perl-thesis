@@ -21,6 +21,13 @@ ARMS = {
     "both": {"loss_type": "dapo", "epsilon": 0.2, "epsilon_high": 0.28},
 }
 
+# Search-depth A/B on top of the chosen GRPO configuration (manuscript GRPO = the ablation's baseline).
+DEPTH_ARMS = {
+    "current": {**ARMS["baseline"]},
+    "productive": {**ARMS["baseline"], "productive_weight": 0.2},
+    "productive_t1": {**ARMS["baseline"], "productive_weight": 0.2, "temperature": 1.0},
+}
+
 SHARED = {
     "beta": 0.04,                      # KL penalty kept, as in the manuscript; value from Shao et al. (2024)
     "learning_rate": 1e-5,             # TRL's suggestion for GRPO with LoRA
@@ -107,13 +114,14 @@ class StepLog:
         return _StepLog()
 
 
-def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, **overrides):
+def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, arms=ARMS, **overrides):
     from peft import LoraConfig
     from trl import GRPOConfig, GRPOTrainer
 
-    from perl.train.env import SearchEnv, perl_reward
+    from perl.train.env import SearchEnv, make_reward
 
-    settings = {**SHARED, **ARMS[arm], **overrides}
+    settings = {**SHARED, **arms[arm], **overrides}
+    productive_weight = settings.pop("productive_weight", 0.0)
     # Each generation round samples per_device * steps_per_generation completions (G per question) and
     # feeds steps_per_generation / gradient_accumulation_steps optimizer steps. One spare round of questions.
     per_round = settings["per_device_train_batch_size"] * settings["steps_per_generation"] // settings["num_generations"]
@@ -124,7 +132,7 @@ def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, 
         model=model,
         args=args,
         train_dataset=load_dataset(data_path, questions),
-        reward_funcs=perl_reward,
+        reward_funcs=make_reward(productive_weight),
         environment_factory=SearchEnv,
         peft_config=LoraConfig(**LORA),
         callbacks=[TimeLimit(minutes), StepLog(Path(out_dir) / "log.jsonl", flush)],
@@ -134,7 +142,7 @@ def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "log_history.json").write_text(json.dumps(trainer.state.log_history, indent=1))
-    summary = {"arm": arm, "settings": settings, "lora": LORA, "model": model, "max_steps": max_steps,
+    summary = {"arm": arm, "settings": settings, "productive_weight": productive_weight, "lora": LORA, "model": model, "max_steps": max_steps,
                "steps_done": trainer.state.global_step, "questions": questions,
                "train_seconds": round(time.time() - start)}
     (out / "summary.json").write_text(json.dumps(summary, indent=2))

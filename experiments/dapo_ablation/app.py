@@ -45,13 +45,15 @@ def download_model():
 
 
 @app.function(image=image, volumes=VOLUMES, timeout=60 * 60, **GPU_KW)
-def train_arm(arm: str, max_steps: int, minutes: float, tag: str, profile: str = "l4"):
+def train_arm(arm: str, max_steps: int, minutes: float, tag: str, profile: str = "l4",
+              experiment: str = "dapo-ablation"):
     import torch
-    from perl.train.grpo import PROFILES, train
+    from perl.train.grpo import ARMS, DEPTH_ARMS, PROFILES, train
 
-    out = f"/runs/dapo-ablation/{tag}/{arm}"
+    arms = DEPTH_ARMS if experiment == "search-depth" else ARMS
+    out = f"/runs/{experiment}/{tag}/{arm}"
     summary = train(arm, TRAIN, out, max_steps=max_steps, minutes=minutes, flush=runs.commit,
-                    **PROFILES[profile])
+                    arms=arms, **PROFILES[profile])
     summary["profile"] = profile
     summary["gpu"] = torch.cuda.get_device_name(0)
     summary["peak_gpu_memory_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 1)
@@ -75,4 +77,13 @@ def ablation(max_steps: int, minutes: float = 45, gpu: str = "l4", tag: str = "r
     fn = train_arm.with_options(**GPUS[gpu])
     arms = ["baseline", "clip_higher", "token_loss", "both"]
     for summary in fn.starmap([(arm, max_steps, minutes, tag, gpu) for arm in arms]):
+        print(summary)
+
+
+@app.local_entrypoint()
+def depth(max_steps: int = 60, minutes: float = 18, gpu: str = "a100", tag: str = "depth1"):
+    """Search-depth A/B: current reward / + 0.2 productive searches / same at temperature 1.0."""
+    fn = train_arm.with_options(**{**GPUS[gpu], "timeout": 25 * 60})
+    arms = ["current", "productive", "productive_t1"]
+    for summary in fn.starmap([(arm, max_steps, minutes, tag, gpu, "search-depth") for arm in arms]):
         print(summary)

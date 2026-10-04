@@ -11,7 +11,7 @@ from statistics import mean
 from perl.harness.format import (
     INVALID_CALL, LIMIT_REACHED, MAX_SEARCHES, TOP_K, parse_final, render_results,
 )
-from perl.reward import evidence_recall, reward
+from perl.reward import evidence_recall, productive_share, reward
 
 _retriever = None
 
@@ -33,6 +33,7 @@ class SearchEnv:
         self.gold = {k: row[k] for k in ("id", "source", "question", "answer", "supporting_facts")}
         self.seen = set()
         self.searches = 0
+        self.productive = 0  # searches that surfaced a gold paragraph not seen earlier
         return None
 
     def search(self, query: str) -> str:
@@ -46,7 +47,10 @@ class SearchEnv:
         self.searches += 1
         if not isinstance(query, str) or not query.strip():
             return INVALID_CALL
-        return render_results(get_retriever().search(query.strip(), k=TOP_K), self.seen)
+        hits = get_retriever().search(query.strip(), k=TOP_K)
+        gold = set(self.gold["supporting_facts"])
+        self.productive += any(h["doc_id"] in gold and h["doc_id"] not in self.seen for h in hits)
+        return render_results(hits, self.seen)
 
 
 def final_text(completion):
@@ -59,21 +63,31 @@ def final_text(completion):
     return ""
 
 
-def perl_reward(completions, environments, log_metric=None, **kwargs):
-    """Decision-3 reward per rollout; also logs its components."""
-    from perl.eval import score
+def make_reward(productive_weight=0.0):
+    """Decision-3 reward per rollout (plus the optional search-depth term); also logs its components."""
 
-    rewards, parts = [], {"joint_f1": [], "ans_f1": [], "evidence_recall": [], "searches": []}
-    for completion, env in zip(completions, environments):
-        answer, cited = parse_final(final_text(completion))
-        pred = {"answer": answer, "cited": cited}
-        s = score(pred, env.gold)
-        rewards.append(reward(pred, env.seen, env.gold, score=score))
-        parts["joint_f1"].append(s["joint_f1"])
-        parts["ans_f1"].append(s["ans_f1"])
-        parts["evidence_recall"].append(evidence_recall(env.seen, env.gold))
-        parts["searches"].append(env.searches)
-    if log_metric is not None:
-        for name, values in parts.items():
-            log_metric(f"perl/{name}", mean(values))
-    return rewards
+    def perl_reward(completions, environments, log_metric=None, **kwargs):
+        from perl.eval import score
+
+        rewards = []
+        parts = {"joint_f1": [], "ans_f1": [], "evidence_recall": [], "searches": [], "productive_searches": []}
+        for completion, env in zip(completions, environments):
+            answer, cited = parse_final(final_text(completion))
+            pred = {"answer": answer, "cited": cited}
+            s = score(pred, env.gold)
+            rewards.append(reward(pred, env.seen, env.gold, score=score,
+                                  productive_searches=env.productive, productive_weight=productive_weight))
+            parts["joint_f1"].append(s["joint_f1"])
+            parts["ans_f1"].append(s["ans_f1"])
+            parts["evidence_recall"].append(evidence_recall(env.seen, env.gold))
+            parts["searches"].append(env.searches)
+            parts["productive_searches"].append(env.productive)
+        if log_metric is not None:
+            for name, values in parts.items():
+                log_metric(f"perl/{name}", mean(values))
+        return rewards
+
+    return perl_reward
+
+
+perl_reward = make_reward()

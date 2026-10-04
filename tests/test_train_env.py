@@ -50,7 +50,8 @@ def test_reward_matches_decision_3_and_logs_components():
     good = [{"role": "assistant", "content": "<answer> Chen Zheng </answer>\n<cite> a, b </cite>"}]
     [r] = perl_reward([good], [env], log_metric=lambda k, v: logged.__setitem__(k, v))
     assert r == pytest.approx(1.0 + 0.05 * 1.0 + 0.1 * 0.5)
-    assert logged == {"perl/joint_f1": 1.0, "perl/ans_f1": 1.0, "perl/evidence_recall": 0.5, "perl/searches": 1}
+    assert logged == {"perl/joint_f1": 1.0, "perl/ans_f1": 1.0, "perl/evidence_recall": 0.5, "perl/searches": 1,
+                      "perl/productive_searches": 1}
 
 
 def test_tool_schema_matches_the_harness_tool():
@@ -62,3 +63,24 @@ def test_tool_schema_matches_the_harness_tool():
     assert generated["name"] == harness["name"]
     assert generated["description"] == harness["description"]
     assert generated["parameters"]["required"] == ["query"]
+
+
+def test_productive_searches_count_new_gold_only():
+    env = SearchEnv()
+    env.reset(**ROW)
+    env.search("q")   # shows gold "a" for the first time
+    env.search("q")   # "a" again: not productive
+    env.search(" ")   # invalid: not productive
+    assert (env.searches, env.productive) == (3, 1)
+
+
+def test_productive_weight_adds_per_hop_credit():
+    pytest.importorskip("perl.eval")
+    from perl.train.env import make_reward
+    env = SearchEnv()
+    env.reset(**ROW)
+    env.search("q")
+    none = [{"role": "assistant", "content": "no answer"}]
+    [base] = make_reward(0.0)([none], [env])
+    [deep] = make_reward(0.2)([none], [env])
+    assert deep - base == pytest.approx(0.2 * 1 / 2)  # 1 productive search, 2 gold paragraphs
