@@ -39,10 +39,19 @@ def thirds(values):
     return mean(values[:k]), mean(values[-k:])
 
 
+def last_attempt(rows):
+    """A preempted container restarts the arm from step 1 and appends to the same log; keep the last attempt."""
+    start = 0
+    for i in range(1, len(rows)):
+        if rows[i]["step"] < rows[i - 1]["step"]:
+            start = i
+    return rows[start:]
+
+
 def main(root):
     root = Path(root)
     # log.jsonl is written every step, so it also covers runs that were cut short.
-    arms = {a: [json.loads(line) for line in open(root / a / "log.jsonl")]
+    arms = {a: last_attempt([json.loads(line) for line in open(root / a / "log.jsonl")])
             for a in ARMS if (root / a / "log.jsonl").exists()}
     print("steps logged: " + ", ".join(f"{a} {max(h['step'] for h in arms[a])}" for a in arms))
     print("train minutes: " + ", ".join(f"{a} {(arms[a][-1]['time'] - arms[a][0]['time']) / 60:.0f}" for a in arms) + "\n")
