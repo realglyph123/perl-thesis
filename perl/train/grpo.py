@@ -43,7 +43,7 @@ SHARED = {
 
 # Generation with vLLM on the same GPU as training; sleep mode frees vLLM's memory while training.
 VLLM = {"use_vllm": True, "vllm_mode": "colocate", "vllm_enable_sleep_mode": True,
-        "vllm_gpu_memory_utilization": 0.35, "vllm_max_model_length": 3072}
+        "vllm_gpu_memory_utilization": 0.55, "vllm_max_model_length": 3072}
 
 LORA = {"r": 16, "lora_alpha": 32, "lora_dropout": 0.0, "target_modules": "all-linear", "task_type": "CAUSAL_LM"}
 
