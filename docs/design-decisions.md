@@ -51,7 +51,20 @@ For GRPO, the retrieved-token mask covers the tool-response tokens.
 
 ## 2. Seed prompt
 
-[`perl/harness/prompts/seed.txt`](../perl/harness/prompts/seed.txt) is the system prompt. Minimal and generic, as the manuscript says: it describes the task and the output format, with no strategy hints. It is the fixed prompt for zero-shot (D) and GRPO-only (C), and the starting prompt GEPA evolves in B and in PERL's Stage 1. GEPA evolves only this text; the tool definition stays fixed.
+[`perl/harness/prompts/seed.txt`](../perl/harness/prompts/seed.txt) is the system prompt. Revised 2026-10-04 to a generic **deep-research agent** prompt: research the question iteratively (search, read, search again for what is still missing) until there is evidence for every part of the answer, then give a short answer and the supporting paragraph IDs. It stays generic, as the manuscript says: no dataset-specific hints. It is the fixed prompt for zero-shot (D) and GRPO-only (C), and the starting prompt GEPA evolves in B and in PERL's Stage 1. GEPA evolves only this text; the tool definition stays fixed. The `search` tool description is aligned with it ("Each call runs one query; call it again with new queries to gather more evidence") and is identical in the harness (`search_tool.json`) and in training (the `SearchEnv.search` docstring), enforced by a test.
+
+Why: with the first, minimal seed prompt the model rarely searched more than once, and GRPO with a search-depth reward term did not change that in 60 steps (`experiments/dapo_ablation/RESULTS.md`). The deep-research framing changed it directly. Same 50 validation questions, greedy, 4-bit model on a Mac:
+
+| | First seed prompt | Deep-research seed prompt |
+|---|---|---|
+| Searches per question | 0.74 | 1.44 |
+| Questions with 2+ searches | 2 | 23 |
+| Answered without searching | 15 | 3 |
+| Citations of never-retrieved IDs | 19 of 99 | 5 of 110 |
+| Answer F1 / citation F1 | 0.122 / 0.259 | 0.173 / 0.309 |
+| Joint F1 | 0.047 | 0.059 |
+
+Trade-off: a stronger seed raises the zero-shot and GRPO-only baselines and narrows the gap GEPA can close; it applies equally to all conditions. The reward-sparsity and reward-search numbers in decision 3 were measured with the first seed prompt.
 
 ## 3. GRPO reward and dynamic sampling
 
