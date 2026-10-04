@@ -1,0 +1,2 @@
+# Keep LF line endings on Windows checkouts (shell scripts and checksum file break with CRLF)
+* text=auto eol=lf

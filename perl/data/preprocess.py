@@ -135,7 +135,7 @@ def load_hotpot(split):
 
 
 def load_musique(split):
-    with open(RAW / f"musique/musique_ans_v1.0_{split}.jsonl") as f:
+    with open(RAW / f"musique/musique_ans_v1.0_{split}.jsonl", encoding="utf-8") as f:
         for line in f:
             yield json.loads(line)
 
@@ -167,7 +167,8 @@ INTERNAL_FIELDS = {"stratum"}  # used for stratification only; not part of the u
 
 def write_jsonl(path, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
+    # Explicit UTF-8 and LF so output matches SHA256SUMS on every OS, including Windows.
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         for r in rows:
             r = {k: v for k, v in r.items() if k not in INTERNAL_FIELDS}
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
@@ -221,7 +222,7 @@ def main():
         stats["seeds"][seed] = {"train": dict(Counter(r["source"] for r in train)),
                                 "val": dict(Counter(r["source"] for r in val))}
 
-    (OUT / "stats.json").write_text(json.dumps(stats, indent=2))
+    (OUT / "stats.json").write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(stats, indent=2))
 
 
