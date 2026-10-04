@@ -6,9 +6,17 @@
     "parameters": {
       "type": "object",
       "properties": {
-        "query": {"type": "string", "description": "The search query."}
+        "query": {
+          "type": "string",
+          "description": "The search query."
+        }
       },
-      "required": ["query"]
+      "required": [
+        "query"
+      ]
+    },
+    "return": {
+      "type": "string"
     }
   }
 }
