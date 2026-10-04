@@ -1,6 +1,6 @@
 # Training plan: hyperparameters and budget
 
-Proposed 2026-10-05 for Kernel and Alfred's sign-off (the Ch. III hyperparameters, overdue since Oct 2). Values marked *measured* come from the Modal runs of Oct 4–5 (`experiments/dapo_ablation/RESULTS.md` on branch `exp/dapo-ablation`); *projected* values are estimates to be checked by the first full run.
+Proposed 2026-10-05 for Kernel's approval (the Ch. III hyperparameters, overdue since Oct 2). Values marked *measured* come from the Modal runs of Oct 4–5 (`experiments/dapo_ablation/RESULTS.md` on branch `exp/dapo-ablation`); *projected* values are estimates to be checked by the first full run.
 
 ## 1. Training stack
 
@@ -67,7 +67,7 @@ Proposed 2026-10-05 for Kernel and Alfred's sign-off (the Ch. III hyperparameter
 
 The upper end exceeds $300 only if every run uses all 500 steps. **Gate after the first full run** (Condition C, seed 0): re-project from its measured cost and plateau step, then choose one of: keep 3 seeds; lower max steps to the observed plateau + 150; or 2 seeds for GRPO conditions. Larger batches should also cost less per rollout than the tests did, which the first run will measure.
 
-## 7. Open questions for sign-off
+## 7. Open questions for Kernel
 
 - TRL instead of verl (section 1).
 - Learning rate: keep 1e-5, or test 2e-5 in the first run, since the policy moved little in 60 steps.
