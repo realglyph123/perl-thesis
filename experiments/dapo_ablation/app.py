@@ -1,0 +1,67 @@
+"""DAPO-component ablation on Modal (one L4 per arm). Budget: $5 total.
+
+  modal run experiments/dapo_ablation/app.py::prepare           # CPU: download the model into a volume
+  modal run experiments/dapo_ablation/app.py::smoke             # L4: 2 steps of the baseline arm, measures speed
+  modal run experiments/dapo_ablation/app.py::ablation --max-steps N --minutes M   # L4 x 4, in parallel
+
+Data must be uploaded first (see README in this folder).
+"""
+
+import modal
+
+app = modal.App("perl-dapo-ablation")
+data = modal.Volume.from_name("perl-data", create_if_missing=True)
+hf_cache = modal.Volume.from_name("perl-hf-cache", create_if_missing=True)
+runs = modal.Volume.from_name("perl-runs", create_if_missing=True)
+
+image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .pip_install("torch", "transformers==5.18.0", "trl==1.14.1", "peft==0.21.2", "accelerate",
+                 "datasets", "bm25s==0.3.11", "PyStemmer==3.1.0", "jmespath")
+    .env({"HF_HOME": "/hf", "PERL_INDEX_DIR": "/data/index/bm25", "TRL_EXPERIMENTAL_SILENCE": "1",
+          "TOKENIZERS_PARALLELISM": "false"})
+    .add_local_python_source("perl")
+)
+VOLUMES = {"/data": data, "/hf": hf_cache, "/runs": runs}
+TRAIN = "/data/processed/seed0/train.jsonl"
+GPU_KW = {"gpu": "L4", "cpu": 2.0, "memory": 16384}
+
+
+@app.function(image=image, volumes=VOLUMES, cpu=2.0, memory=4096, timeout=30 * 60)
+def download_model():
+    from huggingface_hub import snapshot_download
+    from perl.train.grpo import MODEL
+
+    path = snapshot_download(MODEL)
+    hf_cache.commit()
+    return path
+
+
+@app.function(image=image, volumes=VOLUMES, timeout=60 * 60, **GPU_KW)
+def train_arm(arm: str, max_steps: int, minutes: float, tag: str):
+    import torch
+    from perl.train.grpo import train
+
+    out = f"/runs/dapo-ablation/{tag}/{arm}"
+    summary = train(arm, TRAIN, out, max_steps=max_steps, minutes=minutes)
+    summary["gpu"] = torch.cuda.get_device_name(0)
+    summary["peak_gpu_memory_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 1)
+    runs.commit()
+    return summary
+
+
+@app.local_entrypoint()
+def prepare():
+    print(download_model.remote())
+
+
+@app.local_entrypoint()
+def smoke():
+    print(train_arm.remote("baseline", max_steps=2, minutes=12, tag="smoke"))
+
+
+@app.local_entrypoint()
+def ablation(max_steps: int, minutes: float = 45):
+    arms = ["baseline", "clip_higher", "token_loss", "both"]
+    for summary in train_arm.starmap([(arm, max_steps, minutes, "run1") for arm in arms]):
+        print(summary)

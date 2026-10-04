@@ -1,0 +1,107 @@
+"""GRPO with TRL on the search tool and decision-3 reward.
+
+ARMS are the DAPO-component ablation: they differ only in clipping and loss aggregation.
+Everything else (LoRA, G=5, seed prompt, KL beta, sampling, data order) is shared.
+"""
+
+import json
+import random
+import time
+from pathlib import Path
+
+from perl.harness.format import load_seed_prompt
+
+MODEL = "Qwen/Qwen3-4B-Instruct-2507"
+
+ARMS = {
+    # GRPO as written in the manuscript: one clip range, per-sequence loss normalization.
+    "baseline": {"loss_type": "grpo", "epsilon": 0.2, "epsilon_high": None},
+    "clip_higher": {"loss_type": "grpo", "epsilon": 0.2, "epsilon_high": 0.28},
+    "token_loss": {"loss_type": "dapo", "epsilon": 0.2, "epsilon_high": None},
+    "both": {"loss_type": "dapo", "epsilon": 0.2, "epsilon_high": 0.28},
+}
+
+SHARED = {
+    "beta": 0.04,                      # KL penalty kept, as in the manuscript; value from Shao et al. (2024)
+    "learning_rate": 1e-5,             # TRL's suggestion for GRPO with LoRA
+    "num_generations": 5,              # G
+    "per_device_train_batch_size": 5,  # one group per micro-batch
+    "gradient_accumulation_steps": 2,  # two groups per optimizer step
+    "steps_per_generation": 4,         # 4 questions generated, 2 optimizer steps on them: the second step is
+                                       # off-policy, so clipping (and clip-higher) can take effect
+    "max_completion_length": 3072,
+    "max_tool_calling_iterations": 7,  # the environment itself enforces the 6-search limit
+    "temperature": 0.7, "top_p": 0.8, "top_k": 20,
+    "gradient_checkpointing": True,
+    "bf16": True,
+    "logging_steps": 1,
+    "save_strategy": "no",
+    "report_to": "none",
+    "seed": 0,
+}
+
+LORA = {"r": 16, "lora_alpha": 32, "lora_dropout": 0.0, "target_modules": "all-linear", "task_type": "CAUSAL_LM"}
+
+
+def load_dataset(path, n, seed=0):
+    from datasets import Dataset
+
+    with open(path, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f]
+    rows = random.Random(seed).sample(rows, n)  # same questions, same order, for every arm
+    system = load_seed_prompt()
+    return Dataset.from_list([
+        {**r, "prompt": [{"role": "system", "content": system}, {"role": "user", "content": r["question"]}]}
+        for r in rows
+    ])
+
+
+class TimeLimit:
+    """Stops training cleanly after `minutes`, so a slow arm cannot overrun the budget."""
+
+    def __new__(cls, minutes):
+        from transformers import TrainerCallback
+
+        class _TimeLimit(TrainerCallback):
+            def __init__(self):
+                self.deadline = time.time() + minutes * 60
+
+            def on_step_end(self, args, state, control, **kwargs):
+                if time.time() > self.deadline:
+                    control.should_training_stop = True
+
+        return _TimeLimit()
+
+
+def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, **overrides):
+    from peft import LoraConfig
+    from trl import GRPOConfig, GRPOTrainer
+
+    from perl.train.env import SearchEnv, perl_reward
+
+    settings = {**SHARED, **ARMS[arm], **overrides}
+    # Each generation round samples per_device * steps_per_generation completions (G per question) and
+    # feeds steps_per_generation / gradient_accumulation_steps optimizer steps. One spare round of questions.
+    per_round = settings["per_device_train_batch_size"] * settings["steps_per_generation"] // settings["num_generations"]
+    steps_per_round = settings["steps_per_generation"] // settings["gradient_accumulation_steps"]
+    questions = (-(-max_steps // steps_per_round) + 1) * per_round
+    args = GRPOConfig(output_dir=str(out_dir), max_steps=max_steps, **settings)
+    trainer = GRPOTrainer(
+        model=model,
+        args=args,
+        train_dataset=load_dataset(data_path, questions),
+        reward_funcs=perl_reward,
+        environment_factory=SearchEnv,
+        peft_config=LoraConfig(**LORA),
+        callbacks=[TimeLimit(minutes)],
+    )
+    start = time.time()
+    trainer.train()
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "log_history.json").write_text(json.dumps(trainer.state.log_history, indent=1))
+    summary = {"arm": arm, "settings": settings, "lora": LORA, "model": model, "max_steps": max_steps,
+               "steps_done": trainer.state.global_step, "questions": questions,
+               "train_seconds": round(time.time() - start)}
+    (out / "summary.json").write_text(json.dumps(summary, indent=2))
+    return summary
