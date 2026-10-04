@@ -34,3 +34,22 @@ Limits: one seed, 60 steps, metrics on training rollouts (not held-out validatio
 
 Run: `modal run --detach experiments/dapo_ablation/app.py::ablation --gpu a100 --max-steps 60 --minutes 20 --tag run2`;
 analysis: `python experiments/dapo_ablation/analyze.py runs/dapo-ablation/run2`.
+
+# Search-depth A/B: results (depth1, 2026-10-04)
+
+3 arms × 60 steps, 1 seed, A100, manuscript GRPO, same questions in the same order. Cost (Modal billing): $2.14.
+
+| First third → last third | current reward | + 0.2 × productive searches | same, temperature 1.0 |
+|---|---|---|---|
+| Searches per rollout | 0.94 → 0.95 | 0.95 → 1.03 | 0.92 → 0.92 |
+| Productive searches per rollout | 0.76 → 0.85 | 0.79 → 0.88 | 0.77 → 0.84 |
+| Joint F1 (training rollouts) | 0.048 → 0.092 | 0.046 → 0.092 | 0.043 → 0.096 |
+| Evidence recall | 0.36 → 0.46 | 0.37 → 0.47 | 0.36 → 0.46 |
+| Policy entropy | 0.112 → 0.121 | 0.110 → 0.106 | 0.161 → 0.166 |
+| KL to the base model | 0.003 → 0.001 | 0.001 → 0.004 | 0.001 → 0.002 |
+
+Findings:
+1. Neither the productive-search term nor temperature 1.0 made the model search more within 60 steps; all arms stay near one search per rollout. Per-round search counts move together across arms (same questions), so they track the questions, not the reward.
+2. Temperature 1.0 raised entropy (0.16 vs 0.11) without producing more searches.
+3. Joint F1 roughly doubled in every arm, as in the first ablation.
+4. The policy barely moves in 60 steps (KL ≈ 0.001–0.004). Rollouts with 2+ searches are rare (≈8% offline), so there is little deep-search behavior for any reward to reinforce at this scale.
