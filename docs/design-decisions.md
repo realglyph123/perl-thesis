@@ -53,11 +53,43 @@ For GRPO, the retrieved-token mask covers the tool-response tokens.
 
 [`perl/harness/prompts/seed.txt`](../perl/harness/prompts/seed.txt) is the system prompt. Minimal and generic, as the manuscript says: it describes the task and the output format, with no strategy hints. It is the fixed prompt for zero-shot (D) and GRPO-only (C), and the starting prompt GEPA evolves in B and in PERL's Stage 1. GEPA evolves only this text; the tool definition stays fixed.
 
-## 3. GRPO reward
+## 3. GRPO reward and dynamic sampling
 
-Reward = Joint F1 from `perl.eval.score()`, the same metric used for evaluation. There is no separate format reward; malformed output already scores 0. This matches the manuscript: a rule-based reward comparing the response to the gold answer and supporting facts (Ch. IV B.2.c), computed from the task's evaluation metrics (Ch. III C.5).
+Revised 2026-10-04 after the reward-sparsity check and an offline reward search (below).
 
-Risk to check: Joint F1 is 0 unless both the answer and the citations overlap with gold, so early rewards may be sparse. If most groups of G rollouts all score 0 in the zero-shot or smoke-test runs, GRPO gets no learning signal and this decision is revisited.
+```
+reward = joint_f1 + 0.05 * answer_f1 + 0.1 * evidence_recall
+```
+
+- `joint_f1`, `answer_f1`: from `perl.eval.score()`, the evaluation metrics, against the gold answer and supporting facts.
+- `evidence_recall`: share of the gold supporting paragraphs that appeared in any of the rollout's search results, cited or not.
+- No format reward. Malformed output (no `<answer>`) scores 0 on `joint_f1` and `answer_f1`; it keeps any `evidence_recall` it earned by searching.
+- Implemented in `perl/reward.py`; the same function is used by Condition C (GRPO only) and PERL's Stage 2.
+
+The two small terms act as tie-breakers. GRPO compares rollouts only within a group and normalizes by the group's spread, so a 0.05–0.1 bonus separates rollouts that all score `joint_f1` = 0, while staying too small to override a real `joint_f1` difference.
+
+**Dynamic sampling (DAPO, Yu et al., 2025).** A group whose G rollouts all get the same reward gives GRPO no gradient. Such groups are dropped from the training batch and replaced with groups for new questions until the batch is full (in verl: `algorithm.filter_groups`, on the reward). Applies identically to Conditions C and A. **Every generated rollout counts toward the rollout totals in the efficiency table, including the dropped ones.**
+
+### Evidence: why this reward
+
+Seed prompt, 4-bit model on a Mac, temperature 0.7, G = 5. A group is *learnable* if its 5 rewards are not all equal.
+
+| Check | Questions | Learnable groups |
+|---|---|---|
+| Joint F1 only, first check | 50 | 30% |
+| Joint F1 only, reward-search pool | 150 | 31% |
+| + 0.05 answer F1 | 150 | 47% |
+| **+ 0.05 answer F1 + 0.1 evidence recall (chosen)** | 150 | **53%** |
+
+Search: 375 weightings of `joint_f1 + a·answer_f1 + b·citation_f1 + c·evidence_recall + d·format`, tuned on 75 questions and confirmed on the other 75 (`scripts/reward_search.py`). The chosen reward never ranked a rollout above one with higher `joint_f1` (0 inversions on both halves). Synthetic exploits (cite every retrieved paragraph, cite nothing, stuff retrieved titles into the answer) raised the reward without raising `joint_f1` for 0.1% of rollouts.
+
+Rejected: citation-F1 and format bonuses. Both let "cite every retrieved paragraph" raise the reward without improving `joint_f1` (up to 3.5% of rollouts), an exploit GRPO would learn. Weights of 0.2 or more on answer F1 added no learnable groups and started preferring lower `joint_f1` (2–3% inversions).
+
+Limits: an offline proxy on 150 questions; it shows the reward gives a correctly directed signal, not that training improves. `evidence_recall` rewards searching, which may raise searches and GPU cost per rollout; the 6-search cap bounds it. **First check in Sprint 2:** a short GRPO run comparing this reward with Joint F1 alone.
+
+Manuscript follow-up:
+- Ch. IV B.2.c (rule-based reward compared against the gold answer and supporting facts) holds as written.
+- Ch. III C.5 says rewards are "computed from the task's evaluation metrics". Add that the reward is Joint F1 plus two small terms, answer F1 and the recall of gold supporting paragraphs among retrieved results, and that groups with uniform rewards are resampled (DAPO dynamic sampling, already in the references).
 
 ## 4. Search limit
 
