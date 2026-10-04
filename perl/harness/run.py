@@ -79,8 +79,8 @@ def main():
 
     write_jsonl(out / "predictions.jsonl", [e.prediction() for e in episodes])
     write_jsonl(out / "traces.jsonl", [e.trace() for e in episodes])
-    summary = {"split": args.split, "seed": args.seed, "max_searches": MAX_SEARCHES, "top_k": TOP_K,
-               **backend.settings, "seconds": round(time.time() - start), **summarize(episodes)}
+    summary = {"split": args.split, "seed": args.seed, "max_searches": MAX_SEARCHES, "retrieval_k": TOP_K,
+               "generation": backend.settings, "seconds": round(time.time() - start), **summarize(episodes)}
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
 
