@@ -58,11 +58,9 @@ def test_tool_schema_matches_the_harness_tool():
     from transformers.utils import get_json_schema
     from perl.harness.format import load_search_tool
 
-    generated = get_json_schema(SearchEnv().search)["function"]
-    harness = load_search_tool()["function"]
-    assert generated["name"] == harness["name"]
-    assert generated["description"] == harness["description"]
-    assert generated["parameters"]["required"] == ["query"]
+    # The chat template prints the whole schema into the system prompt, so training (TRL generates it
+    # from SearchEnv.search) and the harness (search_tool.json) must match exactly.
+    assert get_json_schema(SearchEnv().search) == load_search_tool()
 
 
 def test_productive_searches_count_new_gold_only():
