@@ -25,11 +25,12 @@ SHARED = {
     "beta": 0.04,                      # KL penalty kept, as in the manuscript; value from Shao et al. (2024)
     "learning_rate": 1e-5,             # TRL's suggestion for GRPO with LoRA
     "num_generations": 5,              # G
-    "per_device_train_batch_size": 5,  # one group per micro-batch
-    "gradient_accumulation_steps": 2,  # two groups per optimizer step
-    "steps_per_generation": 4,         # 4 questions generated, 2 optimizer steps on them: the second step is
-                                       # off-policy, so clipping (and clip-higher) can take effect
-    "max_completion_length": 3072,
+    "per_device_train_batch_size": 1,   # one sequence per micro-batch (fits a 24 GB L4)
+    "gradient_accumulation_steps": 10,  # 10 rollouts = two groups per optimizer step
+    "steps_per_generation": 20,         # 4 questions x G generated, then 2 optimizer steps on them: the second
+                                        # is off-policy, so clipping (and clip-higher) can take effect
+    "max_completion_length": 2048,      # whole multi-turn completion incl. tool results; rollouts average ~1k
+    "model_init_kwargs": {"dtype": "bfloat16"},
     "max_tool_calling_iterations": 7,  # the environment itself enforces the 6-search limit
     "temperature": 0.7, "top_p": 0.8, "top_k": 20,
     "gradient_checkpointing": True,

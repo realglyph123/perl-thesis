@@ -19,8 +19,10 @@ image = (
     .pip_install("torch", "transformers==5.18.0", "trl==1.14.1", "peft==0.21.2", "accelerate",
                  "datasets", "bm25s==0.3.11", "PyStemmer==3.1.0", "jmespath")
     .env({"HF_HOME": "/hf", "PERL_INDEX_DIR": "/data/index/bm25", "TRL_EXPERIMENTAL_SILENCE": "1",
-          "TOKENIZERS_PARALLELISM": "false"})
+          "TOKENIZERS_PARALLELISM": "false",
+          "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .add_local_python_source("perl")
+    .add_local_dir("perl/harness/prompts", "/root/perl/harness/prompts")  # non-.py files
 )
 VOLUMES = {"/data": data, "/hf": hf_cache, "/runs": runs}
 TRAIN = "/data/processed/seed0/train.jsonl"
