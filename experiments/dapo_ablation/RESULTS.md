@@ -1,0 +1,36 @@
+# DAPO-component ablation: results (run2, 2026-10-04)
+
+4 arms × 60 GRPO steps (120 training questions, 600 rollouts each), 1 seed, A100 80 GB with colocated vLLM.
+Shared: Qwen3-4B-Instruct-2507, LoRA r=16, G=5, β=0.04, lr 1e-5, seed prompt, decision-3 reward,
+2 optimizer steps per generation round, same questions in the same order. The `both` arm was preempted at
+step 24 and rerun from step 1; only its complete second attempt is analyzed.
+
+Cost (Modal billing): $3.53 for this run; $4.55 for the whole experiment including smoke tests and a lost
+first run.
+
+| Metric, first third → last third of training | baseline (manuscript GRPO) | clip-higher | token-level loss | both |
+|---|---|---|---|---|
+| Tokens clipped, any bound (mean over all steps) | 0.14% | 0.11% | 0.19% | 0.14% |
+| Tokens clipped at the upper bound (mean) | 0.06% | 0.06% | 0.09% | 0.06% |
+| Policy entropy | 0.107 → 0.098 | 0.109 → 0.116 | 0.115 → 0.123 | 0.110 → 0.115 |
+| KL to the base model | 0.003 → 0.004 | 0.001 → 0.003 | 0.001 → 0.003 | 0.002 → 0.001 |
+| Groups with no learning signal | 0.53 → 0.63 | 0.50 → 0.58 | 0.53 → 0.43 | 0.53 → 0.43 |
+| Joint F1 (training rollouts) | 0.045 → 0.118 | 0.051 → 0.092 | 0.054 → 0.104 | 0.050 → 0.088 |
+| Answer F1 | 0.090 → 0.193 | 0.094 → 0.171 | 0.098 → 0.191 | 0.091 → 0.158 |
+| Evidence recall | 0.36 → 0.50 | 0.36 → 0.47 | 0.37 → 0.45 | 0.36 → 0.45 |
+| Searches per rollout | 0.93 → 0.99 | 0.93 → 1.01 | 0.99 → 0.92 | 0.93 → 0.92 |
+
+Findings:
+1. Clipping almost never triggers: 0.1–0.2% of tokens in every arm, and the upper bound that clip-higher
+   relaxes is hit by under 0.1%. At this learning rate and 2 updates per batch, clip-higher has almost
+   nothing to act on.
+2. No entropy collapse in any arm over 60 steps, so the problem clip-higher addresses does not appear here.
+3. All arms learn: Joint F1 on training rollouts roughly doubles (≈0.05 → 0.09–0.12), with answer F1 and
+   evidence recall rising. The arms do not separate beyond what one seed and 60 steps can resolve.
+4. About half of all groups have no learning signal, matching the offline estimate (53% learnable), which
+   supports dynamic sampling.
+
+Limits: one seed, 60 steps, metrics on training rollouts (not held-out validation).
+
+Run: `modal run --detach experiments/dapo_ablation/app.py::ablation --gpu a100 --max-steps 60 --minutes 20 --tag run2`;
+analysis: `python experiments/dapo_ablation/analyze.py runs/dapo-ablation/run2`.
