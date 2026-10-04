@@ -1,0 +1,22 @@
+{
+  "type": "function",
+  "function": {
+    "name": "search",
+    "description": "Search a collection of Wikipedia paragraphs. Returns up to 8 paragraphs, each starting with its ID in square brackets and its title.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "The search query."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "return": {
+      "type": "string"
+    }
+  }
+}

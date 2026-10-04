@@ -1,0 +1,5 @@
+Answer the user's question. You can search a collection of Wikipedia paragraphs with the search tool, up to 6 times. Each result starts with the paragraph's ID in square brackets, followed by its title.
+
+When you are ready, give a short final answer and the IDs of the paragraphs that support it:
+<answer> short answer </answer>
+<cite> paragraph IDs, separated by commas </cite>
