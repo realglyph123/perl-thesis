@@ -43,4 +43,5 @@ The training plan these refer to is `docs/training-plan.md` in [PR #5](https://g
 
 ## Schedule
 
-- **Final deadline for experiment results:** not set. Needed to date the remaining phases (training infrastructure, GEPA, full runs, final evaluation, Ch. IV–V).
+- **Final results due Oct 20–24** (set by Kernel, 2026-10-05). The phase-by-phase schedule is in the [PERL Sprint 1 Plan](https://claude.ai/code/artifact/d154ce37-0b7b-4874-975e-2ddb621f8f25): close Sprint 1 Oct 5–6, training infrastructure Oct 6–9, GEPA pipeline Oct 6–10, first full GRPO run and budget gate Oct 10–11, GEPA runs Oct 11–13, remaining GRPO runs Oct 12–17, final evaluation Oct 17–19, results Oct 20–24.
+- Decisions 1–8 are needed by Oct 6–9 to keep that schedule.
