@@ -83,7 +83,7 @@ def test_sample_keeps_stratum_proportions():
 
 @pytest.mark.skipif(not (OUT / "test.jsonl").exists(), reason="run preprocessing first")
 def test_processed_outputs_are_consistent():
-    load = lambda p: [json.loads(line) for line in open(p)]
+    load = lambda p: [json.loads(line) for line in open(p, encoding="utf-8")]
     corpus = {d["doc_id"] for d in load(OUT / "corpus.jsonl")}
     test = load(OUT / "test.jsonl")
     for seed_dir in sorted(Path(OUT).glob("seed*")):
