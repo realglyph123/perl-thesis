@@ -2,7 +2,10 @@
 
   modal run experiments/dapo_ablation/app.py::prepare           # CPU: download the model into a volume
   modal run experiments/dapo_ablation/app.py::smoke             # L4: 2 steps of the baseline arm, measures speed
-  modal run experiments/dapo_ablation/app.py::ablation --max-steps N --minutes M   # L4 x 4, in parallel
+  modal run --detach experiments/dapo_ablation/app.py::ablation --max-steps N --minutes M   # L4 x 4, in parallel
+
+--detach keeps the run alive if the local client disconnects; metrics are written per step to
+/runs/dapo-ablation/<tag>/<arm>/log.jsonl and committed every few steps.
 
 Data must be uploaded first (see README in this folder).
 """
@@ -16,8 +19,8 @@ runs = modal.Volume.from_name("perl-runs", create_if_missing=True)
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .pip_install("torch", "transformers==5.18.0", "trl==1.14.1", "peft==0.21.2", "accelerate",
-                 "datasets", "bm25s==0.3.11", "PyStemmer==3.1.0", "jmespath")
+    .pip_install("vllm==0.30.0", "transformers==5.18.0", "trl==1.14.1", "peft==0.21.2", "accelerate",
+                 "datasets", "bm25s==0.3.11", "PyStemmer==3.1.0", "jmespath")  # vllm pins torch
     .env({"HF_HOME": "/hf", "PERL_INDEX_DIR": "/data/index/bm25", "TRL_EXPERIMENTAL_SILENCE": "1",
           "TOKENIZERS_PARALLELISM": "false",
           "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
@@ -42,10 +45,10 @@ def download_model():
 @app.function(image=image, volumes=VOLUMES, timeout=60 * 60, **GPU_KW)
 def train_arm(arm: str, max_steps: int, minutes: float, tag: str):
     import torch
-    from perl.train.grpo import train
+    from perl.train.grpo import VLLM, train
 
     out = f"/runs/dapo-ablation/{tag}/{arm}"
-    summary = train(arm, TRAIN, out, max_steps=max_steps, minutes=minutes)
+    summary = train(arm, TRAIN, out, max_steps=max_steps, minutes=minutes, flush=runs.commit, **VLLM)
     summary["gpu"] = torch.cuda.get_device_name(0)
     summary["peak_gpu_memory_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 1)
     runs.commit()
@@ -59,11 +62,11 @@ def prepare():
 
 @app.local_entrypoint()
 def smoke():
-    print(train_arm.remote("baseline", max_steps=2, minutes=12, tag="smoke"))
+    print(train_arm.remote("baseline", max_steps=4, minutes=12, tag="smoke-vllm"))
 
 
 @app.local_entrypoint()
 def ablation(max_steps: int, minutes: float = 45):
     arms = ["baseline", "clip_higher", "token_loss", "both"]
-    for summary in train_arm.starmap([(arm, max_steps, minutes, "run1") for arm in arms]):
+    for summary in train_arm.starmap([(arm, max_steps, minutes, "run2") for arm in arms]):
         print(summary)

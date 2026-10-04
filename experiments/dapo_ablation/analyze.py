@@ -1,0 +1,58 @@
+"""Compare the ablation arms from their TRL log histories.
+
+  modal volume get perl-runs /dapo-ablation/run1 runs/dapo-ablation/
+  python experiments/dapo_ablation/analyze.py runs/dapo-ablation/run1
+
+Reports, per arm, the first and last thirds of training for each diagnostic, so trends are
+visible despite noisy single steps.
+"""
+
+import json
+import sys
+from pathlib import Path
+from statistics import mean
+
+ARMS = ["baseline", "clip_higher", "token_loss", "both"]
+METRICS = [
+    ("entropy", "policy entropy (collapse = falling fast)"),
+    ("clip_ratio/region_mean", "tokens clipped, any bound"),
+    ("clip_ratio/high_mean", "tokens clipped at the upper bound"),
+    ("kl", "KL to the base model"),
+    ("frac_reward_zero_std", "groups with no learning signal"),
+    ("reward", "decision-3 reward"),
+    ("perl/joint_f1", "Joint F1 (training rollouts)"),
+    ("perl/ans_f1", "answer F1"),
+    ("perl/evidence_recall", "evidence recall"),
+    ("perl/searches", "searches per rollout"),
+    ("completions/mean_length", "completion tokens (model only)"),
+]
+
+
+def series(history, key):
+    return [h[key] for h in history if key in h and h[key] is not None]
+
+
+def thirds(values):
+    if not values:
+        return None, None
+    k = max(1, len(values) // 3)
+    return mean(values[:k]), mean(values[-k:])
+
+
+def main(root):
+    root = Path(root)
+    arms = {a: json.loads((root / a / "log_history.json").read_text()) for a in ARMS if (root / a).exists()}
+    summaries = {a: json.loads((root / a / "summary.json").read_text()) for a in arms}
+    print("steps done: " + ", ".join(f"{a} {summaries[a]['steps_done']}" for a in arms))
+    print("train minutes: " + ", ".join(f"{a} {summaries[a]['train_seconds'] / 60:.0f}" for a in arms) + "\n")
+    print(f"{'metric (first third -> last third)':46s}" + "".join(f"{a:>22s}" for a in arms))
+    for key, label in METRICS:
+        cells = []
+        for a in arms:
+            first, last = thirds(series(arms[a], key))
+            cells.append("n/a" if first is None else f"{first:.3f} -> {last:.3f}")
+        print(f"{label:46s}" + "".join(f"{c:>22s}" for c in cells))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

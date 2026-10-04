@@ -41,6 +41,10 @@ SHARED = {
     "seed": 0,
 }
 
+# Generation with vLLM on the same GPU as training; sleep mode frees vLLM's memory while training.
+VLLM = {"use_vllm": True, "vllm_mode": "colocate", "vllm_enable_sleep_mode": True,
+        "vllm_gpu_memory_utilization": 0.35, "vllm_max_model_length": 3072}
+
 LORA = {"r": 16, "lora_alpha": 32, "lora_dropout": 0.0, "target_modules": "all-linear", "task_type": "CAUSAL_LM"}
 
 
@@ -74,7 +78,29 @@ class TimeLimit:
         return _TimeLimit()
 
 
-def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, **overrides):
+class StepLog:
+    """Appends every logged step to log.jsonl as it happens and calls `flush` every few steps,
+    so a run that is cut short still keeps its metrics."""
+
+    def __new__(cls, path, flush=None, every=5):
+        from transformers import TrainerCallback
+
+        class _StepLog(TrainerCallback):
+            def __init__(self):
+                self.path, self.count = Path(path), 0
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+
+            def on_log(self, args, state, control, logs=None, **kwargs):
+                with open(self.path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"step": state.global_step, "time": time.time(), **(logs or {})}) + "\n")
+                self.count += 1
+                if flush and self.count % every == 0:
+                    flush()
+
+        return _StepLog()
+
+
+def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, **overrides):
     from peft import LoraConfig
     from trl import GRPOConfig, GRPOTrainer
 
@@ -94,7 +120,7 @@ def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, **overrides)
         reward_funcs=perl_reward,
         environment_factory=SearchEnv,
         peft_config=LoraConfig(**LORA),
-        callbacks=[TimeLimit(minutes)],
+        callbacks=[TimeLimit(minutes), StepLog(Path(out_dir) / "log.jsonl", flush)],
     )
     start = time.time()
     trainer.train()
