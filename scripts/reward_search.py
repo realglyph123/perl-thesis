@@ -17,10 +17,12 @@ import argparse
 import itertools
 import json
 import random
+import sys
 from collections import defaultdict
 from pathlib import Path
 
-from perl.reward import evidence_recall, informative
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run from the repo root as a plain script
+from perl.reward import evidence_recall, informative  # noqa: E402
 
 GRID = [0, 0.05, 0.1, 0.25, 0.5, 1.0]
 FORMAT_GRID = [0, 0.1, 0.25]
