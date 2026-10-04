@@ -104,3 +104,13 @@ The limit is above MuSiQue's maximum of 4 hops, leaving room for retries. GPU co
 The manuscript names the model as both "Qwen3-4B" and "Qwen3-4B-Instruct" (Ch. III C.3, C.5; Appendix A). This checkpoint matches the specific mentions. Avoid `Qwen/Qwen3-4B`, a hybrid model with thinking mode on by default, which adds long reasoning traces and GPU cost per rollout.
 
 Manuscript follow-up: use the full name "Qwen3-4B-Instruct-2507" once in Ch. III and state that thinking mode is not used.
+
+## 6. Training runs on Modal: preemption and checkpointing
+
+Noted 2026-10-04. Not yet implemented; **required before the Sprint 2 GRPO runs.**
+
+- **GPU containers can be preempted at any time.** Modal then reruns the function from the start with the same input. GPU functions cannot be made non-preemptible: Modal's `nonpreemptible` option covers only CPU and memory.
+- **Observed:** in the DAPO-component ablation (4 arms × 60 steps on A100s), one arm was preempted at step 24 and restarted from step 1, losing about 9 minutes of GPU time (~$0.30). A multi-hour GRPO run without checkpoints would lose everything.
+- **Requirement:** GRPO runs save a checkpoint to a Modal volume every ~10 steps (LoRA adapter, optimizer, learning-rate schedule, RNG state, step counter; ~330 MB, keep only the latest) and resume from the latest checkpoint on start, skipping questions already seen so the data order is unchanged. A preemption then costs at most ~10 steps plus ~2 minutes of startup.
+- **Launch detached** (`modal run --detach`), so a run survives the launching client disconnecting. An earlier attempt without `--detach` was stopped when the client exited.
+- **Write metrics every step** to the volume, so partial runs keep their data. Analysis must allow repeated step numbers from restarts.
