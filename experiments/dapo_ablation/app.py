@@ -31,7 +31,7 @@ VOLUMES = {"/data": data, "/hf": hf_cache, "/runs": runs}
 TRAIN = "/data/processed/seed0/train.jsonl"
 GPU_KW = {"gpu": "L4", "cpu": 2.0, "memory": 16384}
 GPUS = {"l4": {"gpu": "L4", "cpu": 2.0, "memory": 16384},
-        "a100": {"gpu": "A100-80GB", "cpu": 4.0, "memory": 32768}}
+        "a100": {"gpu": "A100-80GB", "cpu": 4.0, "memory": 32768, "timeout": 30 * 60}}
 
 
 @app.function(image=image, volumes=VOLUMES, cpu=2.0, memory=4096, timeout=30 * 60)
