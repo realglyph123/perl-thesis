@@ -53,3 +53,23 @@ Findings:
 2. Temperature 1.0 raised entropy (0.16 vs 0.11) without producing more searches.
 3. Joint F1 roughly doubled in every arm, as in the first ablation.
 4. The policy barely moves in 60 steps (KL ≈ 0.001–0.004). Rollouts with 2+ searches are rare (≈8% offline), so there is little deep-search behavior for any reward to reinforce at this scale.
+
+# GRPO from the deep-research seed prompt: search-depth A/B (depth2-deepseed, 2026-10-05)
+
+2 arms × 60 steps, 1 seed, A100, manuscript GRPO, deep-research seed prompt (decision 2). Cost (Modal billing): $1.47.
+
+| First third → last third | current reward | + 0.2 × productive searches |
+|---|---|---|
+| Joint F1 (training rollouts) | 0.091 → 0.159 | 0.092 → 0.113 |
+| Answer F1 | 0.168 → 0.258 | 0.173 → 0.175 |
+| Evidence recall | 0.48 → 0.55 | 0.47 → 0.54 |
+| Searches per rollout | 1.20 → 1.14 | 1.17 → 1.13 |
+| Productive searches per rollout | 0.92 → 1.00 | 0.91 → 0.98 |
+| Model tokens per rollout | 121 → 100 | 123 → 107 |
+| Groups with no learning signal | 0.55 → 0.48 | 0.58 → 0.55 |
+
+Findings:
+1. The deep-research seed starts training higher than the first seed (Joint F1 ≈0.09 vs ≈0.05 on training rollouts) and with more searches (≈1.2 vs ≈0.9).
+2. With the current reward, Joint F1 on training rollouts rose 0.09 → 0.16 in 60 steps, mostly through answer F1 (0.17 → 0.26) as answers got shorter (121 → 100 model tokens), plus evidence recall.
+3. The productive-search term again did not raise searches; that arm also improved less (Joint F1 0.09 → 0.11), within what one seed cannot separate.
+4. Search depth is set by the prompt, not moved by GRPO within 60 steps. The productive-search term stays off (decision 3 unchanged).
