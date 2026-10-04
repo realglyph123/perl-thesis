@@ -17,7 +17,9 @@ image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install("vllm==0.30.0", "transformers==5.18.0", "bm25s==0.3.11", "PyStemmer==3.1.0")
     .env({"HF_HOME": "/hf", "PERL_INDEX_DIR": "/data/index/bm25", "PERL_DATA_DIR": "/data/processed",
-          "TOKENIZERS_PARALLELISM": "false"})
+          "TOKENIZERS_PARALLELISM": "false",
+          # FlashInfer's sampler compiles a kernel on first use, and the slim image has no nvcc.
+          "VLLM_USE_FLASHINFER_SAMPLER": "0"})
     .add_local_python_source("perl")
     .add_local_dir("perl/harness/prompts", "/root/perl/harness/prompts")  # non-.py files
 )
