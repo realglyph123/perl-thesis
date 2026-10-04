@@ -1,7 +1,7 @@
 """Compare the ablation arms from their TRL log histories.
 
-  modal volume get perl-runs /dapo-ablation/run1 runs/dapo-ablation/
-  python experiments/dapo_ablation/analyze.py runs/dapo-ablation/run1
+  modal volume get perl-runs /dapo-ablation/run2 runs/dapo-ablation/
+  python experiments/dapo_ablation/analyze.py runs/dapo-ablation/run2
 
 Reports, per arm, the first and last thirds of training for each diagnostic, so trends are
 visible despite noisy single steps.
@@ -41,10 +41,11 @@ def thirds(values):
 
 def main(root):
     root = Path(root)
-    arms = {a: json.loads((root / a / "log_history.json").read_text()) for a in ARMS if (root / a).exists()}
-    summaries = {a: json.loads((root / a / "summary.json").read_text()) for a in arms}
-    print("steps done: " + ", ".join(f"{a} {summaries[a]['steps_done']}" for a in arms))
-    print("train minutes: " + ", ".join(f"{a} {summaries[a]['train_seconds'] / 60:.0f}" for a in arms) + "\n")
+    # log.jsonl is written every step, so it also covers runs that were cut short.
+    arms = {a: [json.loads(line) for line in open(root / a / "log.jsonl")]
+            for a in ARMS if (root / a / "log.jsonl").exists()}
+    print("steps logged: " + ", ".join(f"{a} {max(h['step'] for h in arms[a])}" for a in arms))
+    print("train minutes: " + ", ".join(f"{a} {(arms[a][-1]['time'] - arms[a][0]['time']) / 60:.0f}" for a in arms) + "\n")
     print(f"{'metric (first third -> last third)':46s}" + "".join(f"{a:>22s}" for a in arms))
     for key, label in METRICS:
         cells = []
