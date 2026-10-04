@@ -20,8 +20,8 @@ Proposed 2026-10-05 for Kernel and Alfred's sign-off (the Ch. III hyperparameter
 | Dynamic sampling | Drop groups with uniform reward; refill to 8 informative groups per step, at most 3 extra generation rounds per step | Decision 3 |
 | Max steps | **500** (≈4,000 questions kept, 14% of the training split) | Training Joint F1 still rising at step 60 (0.09 → 0.16, *measured*); the plateau rule stops earlier |
 | Sampling (training) | temperature 0.7, top-p 0.8, top-k 20 | Model card; temperature 1.0 gave no extra search depth (*measured*) |
-| Max completion length | **4,096 tokens** (incl. tool results) | At 2,048, 1.7% of deep-seed rollouts were cut off before answering (*measured*); 6 searches need ≈6k context |
-| vLLM | colocated, no sleep mode, max model length 8,192 | Peak 48.6 GB of 80 at micro-batch 5 (*measured*) |
+| Completion length | **No cap.** TRL needs a number, so it is set to the model's own context limit (262,144 tokens) and never binds. Rollouts are bounded only by decisions 1 and 4 (6 searches, 8 paragraphs each, 200 words per paragraph), ≈15k tokens at most | The test runs' 2,048-token cap cut off 1.7% of deep-seed rollouts before they answered (*measured*) |
+| vLLM | colocated, no sleep mode, max model length 262,144 (the model's limit) | A full-length sequence needs ≈38 GB of KV cache, so vLLM gets ~0.6 of the 80 GB; to verify in the first run. If it does not fit, use the largest length that does (≥32k, still far above the ≈15k rollout maximum). Test runs peaked at 48.6 GB (*measured*) |
 | Checkpoints | every 10 steps to the `perl-runs` volume, resume on restart | Decision 6 (preemption) |
 | Seeds | 3 cross-validation seeds (0, 1, 2) | Manuscript; see budget gate below |
 
