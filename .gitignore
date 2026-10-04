@@ -10,3 +10,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .DS_Store
+
+# Run outputs (predictions, traces, summaries)
+runs/
