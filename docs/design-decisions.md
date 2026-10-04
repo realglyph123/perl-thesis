@@ -70,6 +70,12 @@ The two small terms act as tie-breakers. GRPO compares rollouts only within a gr
 
 **Dynamic sampling (DAPO, Yu et al., 2025).** A group whose G rollouts all get the same reward gives GRPO no gradient. Such groups are dropped from the training batch and replaced with groups for new questions until the batch is full (in verl: `algorithm.filter_groups`, on the reward). Applies identically to Conditions C and A. **Every generated rollout counts toward the rollout totals in the efficiency table, including the dropped ones.**
 
+**Policy optimization: GRPO as in the manuscript, plus dynamic sampling only.** Decided 2026-10-04.
+- GRPO objective as written in the manuscript (Shao et al., 2024): one clip range ε = 0.2, per-sequence loss normalization (TRL `loss_type="grpo"`), KL penalty kept (β > 0; value set with the hyperparameters).
+- From DAPO, only dynamic sampling is adopted. **Not adopted:** clip-higher (decoupled ε_low/ε_high), token-level loss aggregation, overlong reward shaping, and removing the KL penalty. Ch. III should say "GRPO with DAPO's dynamic sampling", not "DAPO".
+- Evidence: a 4-arm ablation (manuscript GRPO / + clip-higher / + token-level loss / + both; 60 steps each, 1 seed; branch `exp/dapo-ablation`, `experiments/dapo_ablation/RESULTS.md`). Clipping triggered on only 0.1–0.2% of tokens in every arm, and the upper bound that clip-higher relaxes on under 0.1%; entropy did not collapse in any arm; all arms roughly doubled Joint F1 on training rollouts (≈0.05 → 0.09–0.12) and did not separate. With LoRA at lr 1e-5 and 2 updates per batch, the policy moves too little per step for these components to act.
+- Revisit if the final configuration takes many more updates per generation batch or a much higher learning rate, where clipping starts to bind.
+
 ### Evidence: why this reward
 
 Seed prompt, 4-bit model on a Mac, temperature 0.7, G = 5. A group is *learnable* if its 5 rewards are not all equal.
