@@ -101,6 +101,7 @@ def test_search_then_answer():
     assert (e.finish, e.searches, e.answer, e.cited) == ("answered", 1, "Fujian", ["fj"])
     assert tool_messages(e) == ["[fj] Fujian\nsome text"]
     assert e.trace()["unretrieved_cited"] == []
+    assert e.trace()["retrieved"] == ["fj"]
 
 
 def test_citing_an_unretrieved_id_is_kept_and_reported():

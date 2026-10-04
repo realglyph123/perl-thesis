@@ -35,7 +35,7 @@ class Episode:
         unretrieved = [d for d in self.cited if d not in self.seen]
         return {"id": self.id, "finish": self.finish, "searches": self.searches,
                 "answer": self.answer, "cited": self.cited, "unretrieved_cited": unretrieved,
-                "messages": self.messages}
+                "retrieved": sorted(self.seen), "messages": self.messages}
 
 
 def run_episodes(questions, backend, retriever, system_prompt, tools,
