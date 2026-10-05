@@ -1,6 +1,6 @@
 # Design decisions
 
-Agreed 2026-10-04. These fix the agent loop shared by all four conditions (zero-shot, GEPA, GRPO, PERL). Changing any of them needs Kernel and Alfred's sign-off.
+Agreed 2026-10-04. These fix the agent loop shared by all four conditions (zero-shot, GEPA, GRPO, PERL). Kernel approves changes (relaying Alfred's input); no separate formal sign-off.
 
 ## 1. Output format and tool call
 
