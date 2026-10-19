@@ -44,15 +44,20 @@ VLLM_MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 
 class VLLMBackend:
     """max_model_len is the model's context unless it does not fit the GPU's KV cache; then pass the
-    largest length that does (32k on an L4: still twice the ~15k-token longest possible episode)."""
+    largest length that does (32k on an L4: still twice the ~15k-token longest possible episode).
+
+    `llm` wraps an existing engine instead of starting one (GRPO validation uses the trainer's).
+    """
 
     def __init__(self, model=VLLM_MODEL, temperature=0.0, top_p=0.8, top_k=20,
-                 max_model_len=MODEL_CONTEXT, gpu_memory_utilization=0.85):
+                 max_model_len=MODEL_CONTEXT, gpu_memory_utilization=0.85, llm=None):
         from vllm import LLM, SamplingParams
 
-        self.llm = LLM(model=model, max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization)
+        if llm is None:
+            llm = LLM(model=model, max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization)
+        self.llm = llm
         self.tokenizer = self.llm.get_tokenizer()
-        self.max_model_len = max_model_len
+        self.max_model_len = max_model_len = self.llm.llm_engine.model_config.max_model_len
         # max_tokens=None: generate until end of turn or the end of the context, never a fixed cap.
         # temperature 0 = greedy, for deterministic evaluation; top_p/top_k only apply when sampling
         self.params = (SamplingParams(temperature=temperature, top_p=top_p, top_k=top_k, max_tokens=None)
