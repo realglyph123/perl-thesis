@@ -30,10 +30,13 @@ Writes to --out (resumable: rerun the same command and it continues from the las
 import argparse
 import json
 import os
+import random
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import gepa
+from gepa.strategies.batch_sampler import EpochShuffledBatchSampler
 from gepa.strategies.proposal_sampling import IndependentSampling, SingleMutationSampling
 from gepa.strategies.proposal_selection import AllImprovements, BestImprovement
 
@@ -41,14 +44,18 @@ from perl.data.splits import PARETO_SIZE, val_pools
 from perl.gepa.adapter import COMPONENT, PerlAdapter, prompt_sha
 from perl.gepa.reflection import REFLECTION_MODEL, ReflectionModel
 from perl.harness.format import load_search_tool, load_seed_prompt
+from perl.harness.run import load_questions
 
-DATA = Path(os.environ.get("PERL_DATA_DIR", "data/processed"))
 ROLLOUT_BUDGET = 6000
 MINIBATCH = 3
 PROPOSALS = 4  # per iteration; 1 = classic one-at-a-time GEPA
 COST_CAP_USD = 8.0
 MERGE_SUBSAMPLE = 5  # questions a merge proposal is checked on before full Pareto scoring (GEPA default)
 PERFECT_REWARD = 1.15  # joint F1 1 + 0.05 x answer F1 1 + 0.1 x evidence recall 1
+# A mutation must beat its parent's minibatch reward sum by at least this much. Greedy vLLM rollouts are
+# not batch-invariant (the seed scored 0.184 and 0.195 on the same 30 questions in two runs), so GEPA's
+# strict ">" would spend a full Pareto scoring on noise-level gains such as 0.158 -> 0.159.
+MIN_GAIN = 0.01
 
 REFLECTION_TEMPLATE = """I provided an assistant with the following system prompt:
 ```
@@ -58,8 +65,8 @@ REFLECTION_TEMPLATE = """I provided an assistant with the following system promp
 The assistant is a research agent answering multi-hop questions. It has one tool, `search`, which runs a \
 BM25 query over a collection of Wikipedia paragraphs and returns up to 8 paragraphs, each starting with its ID \
 in square brackets and its title. It may search at most 6 times per question. Its final turn must contain \
-<answer> short answer </answer> and <cite> supporting paragraph IDs, separated by commas </cite>; a final turn \
-without <answer> scores 0. The tool definition is fixed; only the system prompt above can change.
+<answer> short answer </answer> and <cite> supporting paragraph IDs, separated by commas </cite>; without \
+<answer>, joint F1 and answer F1 are 0. The tool definition is fixed; only the system prompt above can change.
 
 Each answer is scored with joint F1 (answer F1 x citation F1 against the gold supporting paragraphs), plus \
 small bonuses for answer F1 and for retrieving the gold paragraphs.
@@ -113,11 +120,12 @@ class CostCapStopper:
 
 class ReflectionFailureStopper:
     """GEPA logs a failed reflection call and moves on, spending rollouts without proposing anything.
-    Stop after `limit` failures in a row (each already retried by the API client)."""
+    Stop after `iterations` iterations whose calls all failed (each call already retried by the API
+    client). A failed iteration makes 2 x proposals failed calls: the batch, then GEPA's per-task retry."""
 
-    def __init__(self, reflection_lm, limit=3):
+    def __init__(self, reflection_lm, proposals, iterations=3):
         self.lm = reflection_lm
-        self.limit = limit
+        self.limit = iterations * 2 * proposals
         self.fired = False
 
     def __call__(self, state):
@@ -125,10 +133,39 @@ class ReflectionFailureStopper:
         return self.fired
 
 
-class HistoryRecorder:
-    """GEPA callback: one pareto_history.jsonl row per iteration; commits the volume on Modal."""
+class StridedBatchSampler(EpochShuffledBatchSampler):
+    """GEPA's epoch-shuffled minibatches, advancing `proposals` minibatches per iteration.
 
-    def __init__(self, out_dir, reflection_lm, on_checkpoint=None, commit_every_s=60):
+    GEPA's sampler moves one minibatch per iteration and hands repeat calls within an iteration the
+    next ones, so with 4 proposals consecutive iterations shared 3 of their 4 minibatches. Here the
+    k-th minibatch of iteration i is minibatch i * proposals + k of the shuffled training split.
+    """
+
+    def __init__(self, minibatch_size, proposals, rng):
+        super().__init__(minibatch_size, rng)
+        self.proposals = proposals
+        self._iteration, self._k = None, 0
+
+    def next_minibatch_ids(self, loader, state):
+        if state.i == self._iteration:
+            self._k += 1
+        else:
+            self._iteration, self._k = state.i, 0
+        return super().next_minibatch_ids(loader, SimpleNamespace(i=state.i * self.proposals + self._k))
+
+
+class MarginAcceptance:
+    """Accept a mutation only if its minibatch reward sum beats its parent's by at least MIN_GAIN."""
+
+    def should_accept(self, proposal, state):
+        return sum(proposal.subsample_scores_after or []) >= sum(proposal.subsample_scores_before or []) + MIN_GAIN
+
+
+class HistoryRecorder:
+    """GEPA callback: one pareto_history.jsonl row per iteration; commits the volume on Modal after
+    every state save and after every reflection batch, so the spend ledger survives a preemption."""
+
+    def __init__(self, out_dir, reflection_lm, on_checkpoint=None, commit_every_s=5):
         self.path = Path(out_dir) / "pareto_history.jsonl"
         self.lm = reflection_lm
         self.on_checkpoint = on_checkpoint
@@ -148,14 +185,15 @@ class HistoryRecorder:
             f.write(json.dumps(row) + "\n")
 
     def on_state_saved(self, event):
+        self._commit()
+
+    def on_proposal_end(self, event):  # once per proposal, right after its reflection batch returned
+        self._commit()
+
+    def _commit(self):
         if self.on_checkpoint and time.time() - self.last_commit >= self.commit_every_s:
             self.on_checkpoint()
             self.last_commit = time.time()
-
-
-def load_split(split, seed):
-    with open(DATA / f"seed{seed}/{split}.jsonl", encoding="utf-8") as f:
-        return [json.loads(line) for line in f]
 
 
 def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=ROLLOUT_BUDGET,
@@ -171,9 +209,18 @@ def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=R
     max_iteration = len(pareto) + max(2 * minibatch * proposals, MERGE_SUBSAMPLE)
     budget_stop = RolloutBudgetStopper(budget, max_iteration)
     cost_stop = CostCapStopper(reflection_lm, log)
-    failure_stop = ReflectionFailureStopper(reflection_lm)
+    failure_stop = ReflectionFailureStopper(reflection_lm, proposals)
     if len(pareto) > budget:
         raise ValueError(f"scoring the seed on {len(pareto)} Pareto questions alone exceeds the budget of {budget}")
+    # A resumed run must be the same run: refuse to continue GEPA state built with other settings.
+    identity = {"seed": seed, "pareto_ids": [q["id"] for q in pareto], "minibatch": minibatch, "proposals": proposals}
+    identity_path = out_dir / "run_identity.json"
+    if identity_path.exists():
+        if json.loads(identity_path.read_text(encoding="utf-8")) != identity:
+            raise ValueError(f"{out_dir} holds a run with a different seed, Pareto set, minibatch or proposals; "
+                             "use another --out")
+    else:
+        identity_path.write_text(json.dumps(identity) + "\n", encoding="utf-8")
 
     result = gepa.optimize(
         seed_candidate={COMPONENT: seed_prompt},
@@ -182,13 +229,14 @@ def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=R
         adapter=adapter,
         reflection_lm=reflection_lm,
         reflection_prompt_template=REFLECTION_TEMPLATE,
-        reflection_minibatch_size=minibatch,
+        batch_sampler=StridedBatchSampler(minibatch, proposals, random.Random(seed)),
         candidate_selection_strategy="pareto",
         perfect_score=PERFECT_REWARD,
         skip_perfect_score=True,
         use_merge=True,  # "reflective mutation and system-aware merging" (C.4)
         sampling_strategy=IndependentSampling(proposals) if proposals > 1 else SingleMutationSampling(),
         selection_strategy=BestImprovement() if proposals > 1 else AllImprovements(),
+        acceptance_criterion=MarginAcceptance(),
         stop_callbacks=[budget_stop, cost_stop, failure_stop],
         callbacks=[HistoryRecorder(out_dir, reflection_lm, on_checkpoint)],
         run_dir=str(out_dir / "gepa"),
@@ -240,39 +288,6 @@ def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=R
     return summary
 
 
-class ContextGuard:
-    """Gives an empty reply to a conversation that already fills the model's context, instead of
-    letting vLLM reject the whole batch. (Redundant once VLLMBackend does this itself.)"""
-
-    def __init__(self, backend, max_model_len):
-        self.backend = backend
-        self.max_model_len = max_model_len
-        self.settings = {**backend.settings, "max_model_len": max_model_len}
-
-    def chat(self, conversations, tools):
-        tok = self.backend.tokenizer
-        fits = [i for i, messages in enumerate(conversations)
-                if len(tok.encode(tok.apply_chat_template(messages, tools=tools, add_generation_prompt=True,
-                                                          tokenize=False), add_special_tokens=False))
-                < self.max_model_len]
-        replies = [""] * len(conversations)
-        for i, reply in zip(fits, self.backend.chat([conversations[i] for i in fits], tools)):
-            replies[i] = reply
-        return replies
-
-
-def make_vllm_backend(max_model_len):
-    """Greedy VLLMBackend with no per-turn token cap (training plan: length limit = context)."""
-    import inspect
-
-    from perl.harness.backends import VLLMBackend
-
-    options = {"max_model_len": max_model_len}
-    if "max_tokens" in inspect.signature(VLLMBackend).parameters:
-        options["max_tokens"] = None  # older VLLMBackend capped turns at 1024 tokens by default
-    return ContextGuard(VLLMBackend(temperature=0.0, **options), max_model_len)
-
-
 def main(argv=None, on_checkpoint=None):
     """on_checkpoint: called (at most once a minute) after GEPA saves its state, e.g. a Modal volume commit."""
     parser = argparse.ArgumentParser()
@@ -300,13 +315,15 @@ def main(argv=None, on_checkpoint=None):
     reflection = ReflectionModel(args.reflection_model, cap_usd=args.cost_cap, ledger=out / "reflection.json")
     reflection.check()
     pareto, _ = val_pools(args.seed)
+    # Greedy, no per-turn token cap (both backends default to the model's context, 262,144 tokens).
     if args.backend == "vllm":
-        backend = make_vllm_backend(args.max_model_len)
+        from perl.harness.backends import VLLMBackend
+        backend = VLLMBackend(temperature=0.0, max_model_len=args.max_model_len)
     else:
         from perl.harness.backends import MLXBackend
         backend = MLXBackend(temperature=0.0)
     retriever = Retriever.load(os.environ.get("PERL_INDEX_DIR", INDEX_DIR))
-    run_gepa(backend, retriever, reflection, out, load_split("train", args.seed), pareto[:args.pareto_size],
+    run_gepa(backend, retriever, reflection, out, load_questions("train", args.seed, 0), pareto[:args.pareto_size],
              budget=args.budget, minibatch=args.minibatch, proposals=args.proposals, seed=args.seed, batch_size=args.batch,
              on_checkpoint=on_checkpoint)
 

@@ -25,6 +25,15 @@ class CostCapReached(RuntimeError):
     pass
 
 
+def _prompt_key(prompt):
+    """The same prompt arrives as a string (one call) or as [{"role": "user", "content": ...}] (batch)."""
+    if isinstance(prompt, str):
+        return prompt
+    if len(prompt) == 1 and prompt[0].get("role") == "user" and isinstance(prompt[0].get("content"), str):
+        return prompt[0]["content"]
+    return json.dumps(prompt, sort_keys=True)
+
+
 class ReflectionModel:
     """Callable as GEPA's reflection_lm: prompt (str or chat messages) -> reply text."""
 
@@ -40,6 +49,7 @@ class ReflectionModel:
         self.cost = 0.0
         self.consecutive_failures = 0  # GEPA swallows reflection errors; the run stops after a few in a row
         self.lock = threading.Lock()
+        self._paid = {}  # prompt -> reply from a partly failed batch, reused by GEPA's per-task retry
         if self.ledger and self.ledger.exists():
             saved = json.loads(self.ledger.read_text(encoding="utf-8"))
             self.calls, self.tokens_in, self.tokens_out = saved["calls"], saved["tokens_in"], saved["tokens_out"]
@@ -67,6 +77,8 @@ class ReflectionModel:
         self.client.models.retrieve(self.model)
 
     def __call__(self, prompt):
+        if (text := self._paid.pop(_prompt_key(prompt), None)) is not None:
+            return text  # already paid for in a batch that failed elsewhere; GEPA is retrying per task
         if self.cap_reached:
             raise CostCapReached(f"reflection spend ${self.cost:.4f} has reached the ${self.cap_usd:.2f} cap")
         start = time.time()
@@ -80,26 +92,46 @@ class ReflectionModel:
                 self.consecutive_failures += 1
             raise
         cost = usage.input_tokens * PRICE_IN + usage.output_tokens * PRICE_OUT
-        text = response.output_text
+        text = response.output_text or ""
+        status = getattr(response, "status", None) or "completed"
+        usable = status == "completed" and bool(text.strip())
         with self.lock:
-            self.consecutive_failures = 0
+            self.consecutive_failures = 0 if usable else self.consecutive_failures + 1
             self.calls += 1
             self.tokens_in += usage.input_tokens
             self.tokens_out += usage.output_tokens
             self.cost += cost
             self._record({"call": self.calls, "input_tokens": usage.input_tokens,
                           "output_tokens": usage.output_tokens, "cost_usd": cost, "total_cost_usd": self.cost,
-                          "seconds": round(time.time() - start, 1), "reply": text})
+                          "seconds": round(time.time() - start, 1), "status": status, "reply": text})
+        if not usable:  # an empty reply would become an empty system prompt
+            raise RuntimeError(f"reflection response has no usable text (status {status!r})")
         return text
 
     def batch_complete(self, messages_list):
         """Parallel proposals: GEPA sends one iteration's reflection prompts together. They run
         concurrently; the cap is checked before the batch, so a batch can end at most
-        len(messages_list) - 1 calls past it."""
+        len(messages_list) - 1 calls past it. If one call fails, GEPA retries every prompt one by
+        one; the replies already paid for are kept and returned on that retry."""
         if self.cap_reached:
             raise CostCapReached(f"reflection spend ${self.cost:.4f} has reached the ${self.cap_usd:.2f} cap")
+        self._paid.clear()
+
+        def attempt(messages):
+            try:
+                return self(messages), None
+            except Exception as e:
+                return None, e
+
         with ThreadPoolExecutor(max_workers=len(messages_list)) as pool:
-            return list(pool.map(self, messages_list))
+            results = list(pool.map(attempt, messages_list))
+        errors = [e for _, e in results if e is not None]
+        if errors:
+            for messages, (text, _) in zip(messages_list, results):
+                if text is not None:
+                    self._paid[_prompt_key(messages)] = text
+            raise errors[0]
+        return [text for text, _ in results]
 
     def spend(self):
         return {"model": self.model, "calls": self.calls, "tokens_in": self.tokens_in,

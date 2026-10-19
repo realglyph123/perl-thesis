@@ -26,29 +26,6 @@ COMPONENT = "system_prompt"
 RESULT_HEADER = re.compile(r"^\[([0-9a-f]{16})\] (.*)$")  # "[doc_id] Title" lines of render_results
 
 
-PROMPT_SLOT = "<PERL_GEPA_SYSTEM_PROMPT>"
-
-
-class PerQuestionPrompts:
-    """Lets one run_episodes call use a different system prompt per question.
-
-    run_episodes is called with PROMPT_SLOT as the system prompt; on its first round every episode
-    is active and in question order, so the slot of conversation k is filled with prompts[k] before
-    the backend sees it. Episodes and their traces then hold the real prompt.
-    """
-
-    def __init__(self, backend, prompts):
-        self.backend = backend
-        self.prompts = prompts
-
-    def chat(self, conversations, tools):
-        if conversations and conversations[0][0]["content"] == PROMPT_SLOT:
-            assert len(conversations) == len(self.prompts)
-            for messages, prompt in zip(conversations, self.prompts):
-                messages[0]["content"] = prompt
-        return self.backend.chat(conversations, tools)
-
-
 def prompt_sha(prompt):
     return hashlib.sha256(prompt.encode()).hexdigest()[:12]
 
@@ -64,6 +41,7 @@ class PerlAdapter:
         self.batch_size = batch_size
         self.out_dir = Path(out_dir) if out_dir else None
         self._titles = None
+        self._first_pareto = True
         self.rollouts_generated = 0
         if self.out_dir and self._counter_path.exists():
             self.rollouts_generated = json.loads(self._counter_path.read_text())["rollouts_generated"]
@@ -79,8 +57,8 @@ class PerlAdapter:
         todo = []  # (item index, prompt, question)
         for i, (candidate, batch) in enumerate(items):
             prompt = candidate[COMPONENT]
-            if self._kind(batch) == "pareto" and (cached := self._load_pareto_cache(prompt)) is not None:
-                results[i] = cached  # a resumed run re-scores the seed prompt; reuse the first scoring
+            if self._kind(batch) == "pareto" and self._first_pareto and (cached := self._load_pareto_cache(prompt)):
+                results[i] = cached  # a resumed run re-scores the seed prompt first; reuse the first scoring
             else:
                 todo += [(i, prompt, q) for q in batch]
 
@@ -88,8 +66,8 @@ class PerlAdapter:
         episodes = []
         for c in range(0, len(todo), self.batch_size):
             chunk = todo[c:c + self.batch_size]
-            backend = PerQuestionPrompts(self.backend, [prompt for _, prompt, _ in chunk])
-            episodes += run_episodes([q for _, _, q in chunk], backend, self.retriever, PROMPT_SLOT, self.tools)
+            episodes += run_episodes([q for _, _, q in chunk], self.backend, self.retriever,
+                                     [prompt for _, prompt, _ in chunk], self.tools)
         self.rollouts_generated += len(todo)
         seconds = time.time() - start
 
@@ -102,6 +80,8 @@ class PerlAdapter:
             self._log(kind, candidate[COMPONENT], results[i].outputs, seconds * len(batch) / len(todo))
             if kind == "pareto":
                 self._save_pareto_cache(candidate[COMPONENT], results[i])
+        if any(self._kind(batch) == "pareto" for _, batch in items):
+            self._first_pareto = False  # GEPA counts later Pareto scorings as rollouts, so never serve them cached
         return results
 
     def _score(self, episodes, batch):

@@ -9,7 +9,7 @@ pytest.importorskip("gepa")
 
 from perl.data.splits import DATA, GRPO_VAL_SIZE, PARETO_SIZE, val_pools  # noqa: E402
 from perl.gepa.adapter import COMPONENT, PerlAdapter  # noqa: E402
-from perl.gepa.optimize import run_gepa  # noqa: E402
+from perl.gepa.optimize import MIN_GAIN, MarginAcceptance, run_gepa  # noqa: E402
 from perl.gepa.reflection import CostCapReached, ReflectionModel  # noqa: E402
 from perl.harness.format import load_search_tool, load_seed_prompt  # noqa: E402
 
@@ -115,8 +115,8 @@ def test_failing_reflection_model_stops_the_run(tmp_path):
     client.responses = SimpleNamespace(create=fail)
     summary, backend, _ = run(tmp_path, budget=10_000, client=client)
     assert summary["stop_reason"].startswith("reflection_failures")
-    # seed scoring, then one iteration's parent minibatches: its 4 calls and GEPA's 4 retries all failed
-    assert backend.rollouts == len(PARETO) + 3 * 4
+    # seed scoring, then three iterations' parent minibatches (each: 4 failed calls, 4 failed retries)
+    assert backend.rollouts == len(PARETO) + 3 * 4 * 3
 
 
 @pytest.mark.parametrize("proposals", [1, 4])
@@ -187,3 +187,77 @@ def test_real_seed0_pools_do_not_overlap():
     pareto, validation = val_pools(0)
     ids = [r["id"] for r in pareto + validation]
     assert len(ids) == len(set(ids)) == PARETO_SIZE + GRPO_VAL_SIZE
+
+
+def test_parallel_iterations_use_fresh_minibatches(tmp_path):
+    import pickle
+
+    run(tmp_path, budget=200, proposals=4)
+    state = pickle.load(open(tmp_path / "gepa" / "gepa_state.bin", "rb"))
+    trace = state["full_program_trace"] if isinstance(state, dict) else state.full_program_trace
+    minibatches = [tuple(t["subsample_ids"]) for it in trace for t in it.get("tasks", [])]
+    assert len(minibatches) >= 8
+    assert len(set(minibatches)) == len(minibatches)  # no minibatch reused while the epoch lasts
+
+
+def test_partly_failed_batch_keeps_paid_replies(tmp_path):
+    client = FakeOpenAI()
+    original = client.create
+    failed = []
+
+    def flaky(model, input):
+        text = input if isinstance(input, str) else input[0]["content"]
+        if text == "b" and not failed:
+            failed.append(text)
+            raise ConnectionError("timeout")
+        return original(model, input)
+
+    client.responses = SimpleNamespace(create=flaky)
+    lm = ReflectionModel("fake-model", ledger=tmp_path / "r.json", client=client)
+    with pytest.raises(ConnectionError):
+        lm.batch_complete([[{"role": "user", "content": "a"}], [{"role": "user", "content": "b"}]])
+    paid = lm.calls
+    lm("a")  # GEPA's per-task retry of the prompt that succeeded: not paid again
+    assert lm.calls == paid
+    lm("b")
+    assert lm.calls == paid + 1
+
+
+def test_empty_reflection_reply_is_charged_and_rejected(tmp_path):
+    client = FakeOpenAI()
+    client.responses = SimpleNamespace(create=lambda model, input: SimpleNamespace(
+        output_text="", status="incomplete", usage=client.usage))
+    lm = ReflectionModel("fake-model", ledger=tmp_path / "r.json", client=client)
+    with pytest.raises(RuntimeError):
+        lm("prompt")
+    assert lm.calls == 1 and lm.cost > 0 and lm.consecutive_failures == 1
+
+
+def test_pareto_cache_serves_only_the_first_scoring_after_resume(tmp_path):
+    (tmp_path / "gepa").mkdir()
+    (tmp_path / "gepa" / "gepa_state.bin").write_bytes(b"")  # a resumed run
+    seed = {COMPONENT: load_seed_prompt()}
+    first = PerlAdapter(FakeBackend(), FakeRetriever(), [load_search_tool()], pareto_ids=[q["id"] for q in PARETO],
+                        out_dir=tmp_path)
+    first._first_pareto = False
+    first.evaluate(PARETO, seed)  # writes the cache
+    backend = FakeBackend()
+    adapter = PerlAdapter(backend, FakeRetriever(), [load_search_tool()], pareto_ids=[q["id"] for q in PARETO],
+                          out_dir=tmp_path)
+    adapter.evaluate(PARETO, seed)
+    assert backend.rollouts == 0  # the resumed run's seed scoring is reused
+    adapter.evaluate(PARETO, seed)
+    assert backend.rollouts == len(PARETO)  # any later Pareto scoring is generated (GEPA counts it)
+
+
+def test_resume_refuses_a_different_run(tmp_path):
+    run(tmp_path, budget=40)
+    with pytest.raises(ValueError):
+        run(tmp_path, budget=60, proposals=1)
+
+
+def test_acceptance_needs_a_minimum_gain():
+    accept = MarginAcceptance().should_accept
+    proposal = lambda before, after: SimpleNamespace(subsample_scores_before=before, subsample_scores_after=after)
+    assert not accept(proposal([0.158], [0.159]), None)
+    assert accept(proposal([0.158], [0.158 + MIN_GAIN]), None)
