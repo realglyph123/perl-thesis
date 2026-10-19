@@ -21,7 +21,7 @@ class Episode:
     seen: set = field(default_factory=set)
     answer: str = ""
     cited: list = field(default_factory=list)
-    finish: str = ""           # "answered" or "turn_limit"
+    finish: str = ""           # "answered", "turn_limit" or "context_full"
 
     @property
     def done(self):
@@ -60,7 +60,8 @@ def run_episodes(questions, backend, retriever, system_prompt, tools,
             calls = parse_tool_calls(reply)
             if not calls:
                 episode.answer, episode.cited = parse_final(reply)
-                episode.finish = "answered"
+                # the backend returns an empty reply only when the conversation fills the model's context
+                episode.finish = "answered" if reply else "context_full"
                 continue
             for query in calls:
                 slot = {"role": "tool", "content": ""}

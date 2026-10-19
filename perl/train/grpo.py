@@ -6,9 +6,11 @@ Everything else (LoRA, G=5, seed prompt, KL beta, sampling, data order) is share
 
 import json
 import random
+import shutil
 import time
 from pathlib import Path
 
+from perl.harness.backends import MODEL_CONTEXT
 from perl.harness.format import load_seed_prompt
 
 MODEL = "Qwen/Qwen3-4B-Instruct-2507"
@@ -36,14 +38,18 @@ SHARED = {
     "gradient_accumulation_steps": 10,  # 10 rollouts = two groups per optimizer step
     "steps_per_generation": 20,         # 4 questions x G generated, then 2 optimizer steps on them: the second
                                         # is off-policy, so clipping (and clip-higher) can take effect
-    "max_completion_length": 2048,      # whole multi-turn completion incl. tool results; rollouts average ~1k
+    "max_completion_length": MODEL_CONTEXT,  # no cap (training plan): the model's own context, never binds
     "model_init_kwargs": {"dtype": "bfloat16"},
     "max_tool_calling_iterations": 7,  # the environment itself enforces the 6-search limit
     "temperature": 0.7, "top_p": 0.8, "top_k": 20,
     "gradient_checkpointing": True,
     "bf16": True,
     "logging_steps": 1,
-    "save_strategy": "no",
+    # Decision 6: GPU containers can be preempted, so checkpoint (LoRA, optimizer, schedule, RNG, step)
+    # every 10 steps, keep only the latest, and resume from it when the function restarts.
+    "save_strategy": "steps",
+    "save_steps": 10,
+    "save_total_limit": 1,
     "report_to": "none",
     "seed": 0,
 }
@@ -54,8 +60,11 @@ PROFILES = {
     # 24 GB: plain transformers generation; colocated vLLM had to swap weights every round and was slower.
     "l4": {},
     # 80 GB: vLLM and the trained model both stay resident; 5 sequences per micro-batch.
-    "a100": {"use_vllm": True, "vllm_mode": "colocate", "vllm_gpu_memory_utilization": 0.3,
-             "vllm_max_model_length": 3072, "per_device_train_batch_size": 5,
+    # The model's full 262k context fits vLLM's KV cache only at 0.6 of the GPU, and then training peaked
+    # at 78.2 of 80 GB on ordinary rollouts (measured). 0.35 with 64k leaves ~20 GB for long sequences;
+    # 64k is ~4x the longest possible episode (6 searches x 8 paragraphs x 200 words), so it never binds.
+    "a100": {"use_vllm": True, "vllm_mode": "colocate", "vllm_gpu_memory_utilization": 0.35,
+             "vllm_max_model_length": 65_536, "per_device_train_batch_size": 5,
              "gradient_accumulation_steps": 2, "steps_per_generation": 4},
 }
 
@@ -92,6 +101,49 @@ class TimeLimit:
         return _TimeLimit()
 
 
+class StopAt:
+    """Stops training after `step` (testing only: simulates a preemption right after a checkpoint)."""
+
+    def __new__(cls, step):
+        from transformers import TrainerCallback
+
+        class _StopAt(TrainerCallback):
+            def on_step_end(self, args, state, control, **kwargs):
+                if state.global_step >= step:
+                    control.should_training_stop = True
+
+        return _StopAt()
+
+
+class CommitOnSave:
+    """Calls `flush` (the volume commit) as soon as each checkpoint is written."""
+
+    def __new__(cls, flush):
+        from transformers import TrainerCallback
+
+        class _CommitOnSave(TrainerCallback):
+            def on_save(self, args, state, control, **kwargs):
+                flush()
+
+        return _CommitOnSave()
+
+
+def last_complete_checkpoint(out_dir):
+    """Latest checkpoint-N in out_dir that was fully written, or None. Removes partial ones.
+
+    Trainer writes trainer_state.json last and deletes the previous checkpoint only after that,
+    so a checkpoint cut off by a preemption lacks the file and the one before it is still there.
+    """
+    out = Path(out_dir)
+    complete = []
+    for d in out.glob("checkpoint-*"):
+        if (d / "trainer_state.json").exists():
+            complete.append((int(d.name.split("-")[1]), d))
+        else:
+            shutil.rmtree(d)
+    return str(max(complete)[1]) if complete else None
+
+
 class StepLog:
     """Appends every logged step to log.jsonl as it happens and calls `flush` every few steps,
     so a run that is cut short still keeps its metrics."""
@@ -114,7 +166,8 @@ class StepLog:
         return _StepLog()
 
 
-def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, arms=ARMS, **overrides):
+def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, arms=ARMS, stop_at=None,
+          **overrides):
     from peft import LoraConfig
     from trl import GRPOConfig, GRPOTrainer
 
@@ -127,6 +180,15 @@ def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, 
     per_round = settings["per_device_train_batch_size"] * settings["steps_per_generation"] // settings["num_generations"]
     steps_per_round = settings["steps_per_generation"] // settings["gradient_accumulation_steps"]
     questions = (-(-max_steps // steps_per_round) + 1) * per_round
+    # Checkpoints fall between generation rounds, so a resumed run regenerates from a fresh round.
+    assert settings["save_steps"] % steps_per_round == 0, "save_steps must be a whole number of rounds"
+    Path(out_dir).mkdir(parents=True, exist_ok=True)
+    resume = last_complete_checkpoint(out_dir)
+    callbacks = [TimeLimit(minutes), StepLog(Path(out_dir) / "log.jsonl", flush)]
+    if flush:
+        callbacks.append(CommitOnSave(flush))
+    if stop_at:
+        callbacks.append(StopAt(stop_at))
     args = GRPOConfig(output_dir=str(out_dir), max_steps=max_steps, **settings)
     trainer = GRPOTrainer(
         model=model,
@@ -135,15 +197,16 @@ def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, 
         reward_funcs=make_reward(productive_weight),
         environment_factory=SearchEnv,
         peft_config=LoraConfig(**LORA),
-        callbacks=[TimeLimit(minutes), StepLog(Path(out_dir) / "log.jsonl", flush)],
+        callbacks=callbacks,
     )
     start = time.time()
-    trainer.train()
+    # Same data order after a resume: Trainer skips the batches the checkpoint already trained on.
+    trainer.train(resume_from_checkpoint=resume)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "log_history.json").write_text(json.dumps(trainer.state.log_history, indent=1))
     summary = {"arm": arm, "settings": settings, "productive_weight": productive_weight, "lora": LORA, "model": model, "max_steps": max_steps,
-               "steps_done": trainer.state.global_step, "questions": questions,
+               "steps_done": trainer.state.global_step, "questions": questions, "resumed_from": resume,
                "train_seconds": round(time.time() - start)}
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     return summary

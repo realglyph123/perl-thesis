@@ -62,6 +62,8 @@ def main():
     parser.add_argument("--model", default=None,
                         help="model repo (default: 4-bit Qwen3-4B-Instruct-2507 for mlx, full precision for vllm)")
     parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--max-model-len", type=int, default=None,
+                        help="vllm only: context length, if the model's full 262,144 does not fit the GPU")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
@@ -73,7 +75,10 @@ def main():
         from perl.harness.backends import VLLMBackend as Backend
     else:
         from perl.harness.backends import MLXBackend as Backend
-    backend = Backend(**({"model": args.model} if args.model else {}), temperature=args.temperature)
+    options = {"model": args.model} if args.model else {}
+    if args.backend == "vllm" and args.max_model_len:
+        options["max_model_len"] = args.max_model_len
+    backend = Backend(**options, temperature=args.temperature)
     retriever = Retriever.load(os.environ.get("PERL_INDEX_DIR", INDEX_DIR))
     system_prompt, tools = load_seed_prompt(), [load_search_tool()]
 
