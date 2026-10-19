@@ -133,3 +133,36 @@ Noted 2026-10-04. Not yet implemented; **required before the Sprint 2 GRPO runs.
 - **Requirement:** GRPO runs save a checkpoint to a Modal volume every ~10 steps (LoRA adapter, optimizer, learning-rate schedule, RNG state, step counter; ~330 MB, keep only the latest) and resume from the latest checkpoint on start, skipping questions already seen so the data order is unchanged. A preemption then costs at most ~10 steps plus ~2 minutes of startup.
 - **Launch detached** (`modal run --detach`), so a run survives the launching client disconnecting. An earlier attempt without `--detach` was stopped when the client exited.
 - **Write metrics every step** to the volume, so partial runs keep their data. Analysis must allow repeated step numbers from restarts.
+
+## 7. GEPA reflection model
+
+Decided 2026-10-19 by Kernel. **GPT-6 Luna** through the OpenAI API (as in the sprint plan) writes GEPA's reflective mutations. The policy being optimized stays Qwen3-4B-Instruct-2507; only the reflection step uses the larger model, as in Agrawal et al. (2025). The API model name is a setting (`--reflection-model`, default `gpt-6-luna`) and is checked against the API before each run loads the policy model. The key comes from `OPENAI_API_KEY` (a Modal secret on Modal) and is never stored in the repository.
+
+Manuscript follow-up: Ch. III C.4 should name the reflection model and say that reflections come from a different model than the policy.
+
+## 8. Reflection API budget
+
+Decided 2026-10-19 (Kernel asked Claude to set it). **$30 in total**, separate from the Modal budget: 3 GEPA runs (one per seed) × an **$8 hard cap per run**, plus $6 for smoke tests and debugging.
+
+- **Rates budgeted:** $0.20 per 1M input tokens and $1.00 per 1M output tokens, the higher of the published figures. Third-party price lists give $0.10 / $0.50; OpenAI's own page was not checked.
+- **Enforced in code** (`perl/gepa/reflection.py`): the cost of every call is computed from the token usage in its response, and the running total is saved after each call, so a resumed run keeps counting. Once a run reaches $8, GEPA proposes no new candidates. The run ends with the best candidate so far and logs `stop_reason: reflection_cost_cap`. A call made at or over the cap raises instead of reaching the API.
+- **Expected spend:** 6,000 rollouts with minibatches of 3 and a 300-question Pareto set give about 250 reflection calls (at most ~1,000). Each call carries about 3–5k input tokens (3 condensed trajectories with feedback) plus the reply, so the expected spend is well under $1 per run. The cap guards against runaway output.
+- Set a matching hard limit in the OpenAI dashboard as a second guard.
+
+## GEPA settings as implemented (Condition B and PERL Stage 1)
+
+The values come from `docs/training-plan.md` section 4. The code is in `perl/gepa/`; it runs on Modal with `experiments/gepa/app.py`.
+
+- **Candidate:** the system prompt only, starting from `perl/harness/prompts/seed.txt`. The `search` tool definition stays fixed (decision 2).
+- **Score:** the GRPO reward (decision 3), per question, on greedy rollouts of the shared agent loop. GEPA and GRPO therefore optimize the same quantity. Joint F1 is logged for every candidate as well.
+- **Feedback set:** the seed's whole training split, minibatches of 3, epoch-shuffled with the cross-validation seed.
+- **Pareto set and GRPO validation set** (`perl/data/splits.py`, agreed with the GRPO work): read `data/processed/seed{S}/val.jsonl` in file order and take `random.Random(S).sample(records, 500)`. The first 300 are the Pareto set and the next 200 GRPO's validation set. The two never overlap; a test checks this. For seed 0 this is the same 500 questions as the deep-research seed's evaluation (Joint F1 0.172).
+- **Rollout budget:** 6,000 policy rollouts per run. Every rollout counts: scoring the seed on the Pareto set, both minibatch evaluations of each iteration (parent and child), and Pareto scoring of accepted candidates. An iteration starts only if its worst case (300 + 2 × 3 rollouts) still fits, so a run never exceeds the budget. `summary.json` reports `rollouts` for the efficiency table, and `rollouts_generated`, which adds any rollouts lost to a preemption.
+- **Reflection feedback per rollout:** the question; the agent's turns verbatim, with search results shortened to `[doc_id] Title` lines and gold paragraphs marked; the final answer and citations; the gold answer and the gold paragraphs (retrieved or not); and the reward split into joint F1, answer F1 and evidence recall, plus exact match, citation F1, searches used and invented citations. The reflection prompt (`REFLECTION_TEMPLATE` in `perl/gepa/optimize.py`) adapts GEPA's default prompt to this task. It asks for strategies that generalize and no facts about particular questions.
+- **Selection and output:** Pareto-based parent selection, mutations accepted on strict minibatch improvement (GEPA defaults), and merge turned on. The output is the candidate with the highest mean Pareto score at termination (C.4), written as `best_prompt.txt`, together with every candidate's scores and the rollouts used.
+- **Preemption:** GEPA saves its state every iteration, and a restarted run resumes from it. The seed's Pareto scoring is reused, not repeated.
+
+Manuscript follow-ups:
+- **Merge:** C.4 says GEPA uses reflective mutation "and system-aware merging". Merge combines modules from different lineages, so with a single module (the system prompt) it never produces a candidate. It is turned on, but in practice the search is reflective mutation only.
+- **Admission rule:** B.2.b says a candidate is admitted to the pool "if it improves on its parent" on the Pareto set and is otherwise discarded. GEPA (library and paper) does it differently: a mutation must first beat its parent on the feedback minibatch; it is then scored on the Pareto set and always kept in the pool, where Pareto selection decides whether it is used again. The code follows GEPA.
+- **Pareto set:** Ch. I (Fig. 1.3 text) splits the training data 50/50 into Pareto and feedback sets. C.4 and B.2.b use the validation split as the Pareto set; the code follows C.4.

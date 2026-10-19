@@ -19,8 +19,8 @@ The training plan these refer to is `docs/training-plan.md` in [PR #5](https://g
 
 | # | Decision | Options | Recommendation | Kernel | Alfred |
 |---|---|---|---|---|---|
-| 7 | GEPA reflection model | GPT-6 Luna (sprint plan) / another model | Pick one and state in the manuscript that reflections come from a different model than Qwen3-4B | [ ] | [ ] |
-| 8 | Reflection-model API budget | Amount, separate from the Modal cap | Size from the GEPA rollout budget (6,000 rollouts per run, 3 runs) once the model is chosen | [ ] | [ ] |
+| 7 | GEPA reflection model | GPT-6 Luna (sprint plan) / another model | **Settled 2026-10-19: GPT-6 Luna** (design decision 7) | [x] | [ ] |
+| 8 | Reflection-model API budget | Amount, separate from the Modal cap | **Settled 2026-10-19: $30 total, $8 hard cap per run** (design decision 8) | [x] | [ ] |
 
 ## Evaluation and reporting
 

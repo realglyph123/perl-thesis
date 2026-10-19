@@ -1,0 +1,301 @@
+"""GEPA prompt evolution (Condition B, and PERL Stage 1), Ch. III C.4 and docs/training-plan.md section 4.
+
+python -m perl.gepa.optimize --seed 0 --out runs/gepa/seed0 --backend vllm
+
+Settings: seed prompt perl/harness/prompts/seed.txt; feedback set = the seed's training split,
+minibatches of 3; Pareto set = 300 questions of the seed's validation split (perl/data/splits.py);
+score = the GRPO reward; reflection model GPT-6 Luna; reflective mutation plus merge.
+
+Budget: 6,000 policy rollouts per run, every rollout counted (seed scoring, both minibatch
+evaluations of each iteration, Pareto scoring of accepted candidates). An iteration starts only if
+it cannot overrun the budget, so a run never exceeds it. Reflection spend has a hard cap ($8 a run):
+once reached, no new candidate is proposed and the run ends with the best candidate so far.
+
+Writes to --out (resumable: rerun the same command and it continues from the last iteration):
+  best_prompt.txt       highest-scoring candidate on the Pareto set (the GEPA-discovered prompt)
+  candidates.json       every candidate: prompt, parents, Pareto score, Joint F1, rollouts at discovery
+  pareto_history.jsonl  per iteration: rollouts, spend, candidates, Pareto front, best so far
+  evaluations.jsonl     every evaluation: kind, questions, mean reward components, time
+  reflection.json       reflection-model calls, tokens and cost; reflection_calls.jsonl per call
+  summary.json          rollouts (efficiency table), spend, stop reason, best and seed scores
+  gepa/                 GEPA's own state and log (gepa_state.bin, run_log.txt)
+"""
+
+import argparse
+import json
+import os
+import time
+from pathlib import Path
+
+import gepa
+
+from perl.data.splits import PARETO_SIZE, val_pools
+from perl.gepa.adapter import COMPONENT, PerlAdapter, prompt_sha
+from perl.gepa.reflection import REFLECTION_MODEL, ReflectionModel
+from perl.harness.format import load_search_tool, load_seed_prompt
+
+DATA = Path(os.environ.get("PERL_DATA_DIR", "data/processed"))
+ROLLOUT_BUDGET = 6000
+MINIBATCH = 3
+COST_CAP_USD = 8.0
+MERGE_SUBSAMPLE = 5  # questions a merge proposal is checked on before full Pareto scoring (GEPA default)
+PERFECT_REWARD = 1.15  # joint F1 1 + 0.05 x answer F1 1 + 0.1 x evidence recall 1
+
+REFLECTION_TEMPLATE = """I provided an assistant with the following system prompt:
+```
+<curr_param>
+```
+
+The assistant is a research agent answering multi-hop questions. It has one tool, `search`, which runs a \
+BM25 query over a collection of Wikipedia paragraphs and returns up to 8 paragraphs, each starting with its ID \
+in square brackets and its title. It may search at most 6 times per question. Its final turn must contain \
+<answer> short answer </answer> and <cite> supporting paragraph IDs, separated by commas </cite>; a final turn \
+without <answer> scores 0. The tool definition is fixed; only the system prompt above can change.
+
+Each answer is scored with joint F1 (answer F1 x citation F1 against the gold supporting paragraphs), plus \
+small bonuses for answer F1 and for retrieving the gold paragraphs.
+
+The following are questions the assistant answered with this system prompt, its search trajectory, its final \
+answer and citations, and feedback comparing them with the gold answer and gold supporting paragraphs:
+```
+<side_info>
+```
+
+Your task is to write a new system prompt for the assistant.
+
+Read the trajectories and feedback carefully. Identify why the assistant lost score (for example: answers \
+that are too long or not in the expected form, too few or poorly targeted searches, stopping before every \
+part of the question is supported, citing paragraphs it never retrieved, citing too many or too few \
+paragraphs) and what worked. Write instructions that fix these failures with strategies that generalize to \
+new questions. Future questions will be different, so do not include facts about these particular questions \
+or their answers. Keep the required answer and citation format.
+
+Provide the new system prompt within ``` blocks."""
+
+
+class RolloutBudgetStopper:
+    """Stop before an iteration that could take the run past the rollout budget."""
+
+    def __init__(self, budget, max_iteration_rollouts):
+        self.budget = budget
+        self.max_iteration_rollouts = max_iteration_rollouts
+        self.fired = False
+
+    def __call__(self, state):
+        self.fired = state.total_num_evals + self.max_iteration_rollouts > self.budget
+        return self.fired
+
+
+class CostCapStopper:
+    """Stop proposing candidates once the reflection spend reaches the cap."""
+
+    def __init__(self, reflection_lm, log):
+        self.lm = reflection_lm
+        self.log = log
+        self.fired = False
+
+    def __call__(self, state):
+        if self.lm.cap_reached and not self.fired:
+            self.fired = True
+            self.log(f"Reflection cost cap reached: ${self.lm.total_cost:.4f} >= ${self.lm.cap_usd:.2f}; "
+                     "no new candidates will be proposed.")
+        return self.fired
+
+
+class ReflectionFailureStopper:
+    """GEPA logs a failed reflection call and moves on, spending rollouts without proposing anything.
+    Stop after `limit` failures in a row (each already retried by the API client)."""
+
+    def __init__(self, reflection_lm, limit=3):
+        self.lm = reflection_lm
+        self.limit = limit
+        self.fired = False
+
+    def __call__(self, state):
+        self.fired = getattr(self.lm, "consecutive_failures", 0) >= self.limit
+        return self.fired
+
+
+class HistoryRecorder:
+    """GEPA callback: one pareto_history.jsonl row per iteration; commits the volume on Modal."""
+
+    def __init__(self, out_dir, reflection_lm, on_checkpoint=None, commit_every_s=60):
+        self.path = Path(out_dir) / "pareto_history.jsonl"
+        self.lm = reflection_lm
+        self.on_checkpoint = on_checkpoint
+        self.commit_every_s = commit_every_s
+        self.last_commit = 0.0
+
+    def on_iteration_end(self, event):
+        state = event["state"]
+        scores = state.program_full_scores_val_set
+        best = max(range(len(scores)), key=lambda i: scores[i])
+        front = sorted(set().union(*state.program_at_pareto_front_valset.values()))
+        row = {"iteration": event["iteration"], "accepted": event["proposal_accepted"],
+               "rollouts": state.total_num_evals, "reflection_cost_usd": round(self.lm.total_cost, 6),
+               "candidates": len(state.program_candidates), "pareto_front": front,
+               "best_idx": best, "best_score": scores[best], "time": time.time()}
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+
+    def on_state_saved(self, event):
+        if self.on_checkpoint and time.time() - self.last_commit >= self.commit_every_s:
+            self.on_checkpoint()
+            self.last_commit = time.time()
+
+
+def load_split(split, seed):
+    with open(DATA / f"seed{seed}/{split}.jsonl", encoding="utf-8") as f:
+        return [json.loads(line) for line in f]
+
+
+def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=ROLLOUT_BUDGET,
+             minibatch=MINIBATCH, seed=0, batch_size=100, on_checkpoint=None, log=print):
+    """Evolve the seed prompt; returns the summary dict (also written to out_dir/summary.json)."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    start = time.time()
+    seed_prompt = load_seed_prompt()
+    adapter = PerlAdapter(backend, retriever, [load_search_tool()], pareto_ids=[q["id"] for q in pareto],
+                          batch_size=batch_size, out_dir=out_dir)
+    max_iteration = len(pareto) + max(2 * minibatch, MERGE_SUBSAMPLE)
+    budget_stop = RolloutBudgetStopper(budget, max_iteration)
+    cost_stop = CostCapStopper(reflection_lm, log)
+    failure_stop = ReflectionFailureStopper(reflection_lm)
+    if len(pareto) > budget:
+        raise ValueError(f"scoring the seed on {len(pareto)} Pareto questions alone exceeds the budget of {budget}")
+
+    result = gepa.optimize(
+        seed_candidate={COMPONENT: seed_prompt},
+        trainset=train,
+        valset=pareto,
+        adapter=adapter,
+        reflection_lm=reflection_lm,
+        reflection_prompt_template=REFLECTION_TEMPLATE,
+        reflection_minibatch_size=minibatch,
+        candidate_selection_strategy="pareto",
+        perfect_score=PERFECT_REWARD,
+        skip_perfect_score=True,
+        use_merge=True,  # "reflective mutation and system-aware merging" (C.4)
+        stop_callbacks=[budget_stop, cost_stop, failure_stop],
+        callbacks=[HistoryRecorder(out_dir, reflection_lm, on_checkpoint)],
+        run_dir=str(out_dir / "gepa"),
+        seed=seed,
+        raise_on_exception=True,
+    )
+
+    joint = {}  # prompt_sha -> Pareto-set means, from the evaluation log
+    with open(out_dir / "evaluations.jsonl", encoding="utf-8") as f:
+        for row in map(json.loads, f):
+            if row["kind"] == "pareto":
+                joint[row["prompt_sha"]] = row
+    candidates = []
+    for i, cand in enumerate(result.candidates):
+        sha = prompt_sha(cand[COMPONENT])
+        means = joint.get(sha, {})
+        candidates.append({"idx": i, "parents": result.parents[i], "prompt_sha": sha,
+                           "pareto_reward": result.val_aggregate_scores[i],
+                           "pareto_joint_f1": means.get("joint_f1"), "pareto_ans_f1": means.get("ans_f1"),
+                           "pareto_sp_f1": means.get("sp_f1"), "pareto_searches": means.get("searches"),
+                           "rollouts_at_discovery": result.discovery_eval_counts[i],
+                           "prompt": cand[COMPONENT]})
+    (out_dir / "candidates.json").write_text(json.dumps(candidates, indent=2, ensure_ascii=False) + "\n",
+                                             encoding="utf-8")
+    best = candidates[result.best_idx]
+    (out_dir / "best_prompt.txt").write_text(best["prompt"] + "\n", encoding="utf-8")
+
+    stop_reason = ("reflection_cost_cap" if cost_stop.fired else
+                   "rollout_budget" if budget_stop.fired else
+                   "reflection_failures (see gepa/run_log.txt)" if failure_stop.fired else
+                   "other (see gepa/run_log.txt)")
+    summary = {
+        "seed": seed, "pareto_size": len(pareto), "feedback_set_size": len(train), "minibatch": minibatch,
+        "rollout_budget": budget,
+        "rollouts": result.total_metric_calls,  # efficiency table: all policy rollouts of the run
+        "rollouts_generated": adapter.rollouts_generated,  # plus any lost to preemption
+        "reflection": reflection_lm.spend(),
+        "stop_reason": stop_reason,
+        "candidates": len(candidates), "full_pareto_evaluations": result.num_full_val_evals,
+        "best_idx": result.best_idx, "best_pareto_reward": best["pareto_reward"],
+        "best_pareto_joint_f1": best["pareto_joint_f1"],
+        "seed_pareto_reward": candidates[0]["pareto_reward"], "seed_pareto_joint_f1": candidates[0]["pareto_joint_f1"],
+        "generation": getattr(backend, "settings", None),
+        "seconds_this_attempt": round(time.time() - start),
+    }
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    log(json.dumps(summary, indent=2))
+    return summary
+
+
+class ContextGuard:
+    """Gives an empty reply to a conversation that already fills the model's context, instead of
+    letting vLLM reject the whole batch. (Redundant once VLLMBackend does this itself.)"""
+
+    def __init__(self, backend, max_model_len):
+        self.backend = backend
+        self.max_model_len = max_model_len
+        self.settings = {**backend.settings, "max_model_len": max_model_len}
+
+    def chat(self, conversations, tools):
+        tok = self.backend.tokenizer
+        fits = [i for i, messages in enumerate(conversations)
+                if len(tok.encode(tok.apply_chat_template(messages, tools=tools, add_generation_prompt=True,
+                                                          tokenize=False), add_special_tokens=False))
+                < self.max_model_len]
+        replies = [""] * len(conversations)
+        for i, reply in zip(fits, self.backend.chat([conversations[i] for i in fits], tools)):
+            replies[i] = reply
+        return replies
+
+
+def make_vllm_backend(max_model_len):
+    """Greedy VLLMBackend with no per-turn token cap (training plan: length limit = context)."""
+    import inspect
+
+    from perl.harness.backends import VLLMBackend
+
+    options = {"max_model_len": max_model_len}
+    if "max_tokens" in inspect.signature(VLLMBackend).parameters:
+        options["max_tokens"] = None  # older VLLMBackend capped turns at 1024 tokens by default
+    return ContextGuard(VLLMBackend(temperature=0.0, **options), max_model_len)
+
+
+def main(argv=None, on_checkpoint=None):
+    """on_checkpoint: called (at most once a minute) after GEPA saves its state, e.g. a Modal volume commit."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seed", type=int, default=0, help="cross-validation seed")
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--pareto-size", type=int, default=PARETO_SIZE, help="smaller for smoke tests (a prefix)")
+    parser.add_argument("--budget", type=int, default=ROLLOUT_BUDGET, help="policy rollouts per run")
+    parser.add_argument("--minibatch", type=int, default=MINIBATCH)
+    parser.add_argument("--cost-cap", type=float, default=COST_CAP_USD, help="reflection spend cap, USD")
+    parser.add_argument("--reflection-model", default=REFLECTION_MODEL)
+    parser.add_argument("--backend", choices=["mlx", "vllm"], default="vllm")
+    parser.add_argument("--max-model-len", type=int, default=32768,
+                        help="vllm context; the full 262,144 does not fit an L4's KV cache")
+    parser.add_argument("--batch", type=int, default=100, help="questions run in lockstep")
+    args = parser.parse_args(argv)
+
+    from perl.retrieval import Retriever
+    from perl.retrieval.bm25 import INDEX_DIR
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    with open(out / "config.jsonl", "a", encoding="utf-8") as f:  # one line per attempt (resumes add lines)
+        f.write(json.dumps({**vars(args), "time": time.time()}) + "\n")
+    reflection = ReflectionModel(args.reflection_model, cap_usd=args.cost_cap, ledger=out / "reflection.json")
+    reflection.check()
+    pareto, _ = val_pools(args.seed)
+    if args.backend == "vllm":
+        backend = make_vllm_backend(args.max_model_len)
+    else:
+        from perl.harness.backends import MLXBackend
+        backend = MLXBackend(temperature=0.0)
+    retriever = Retriever.load(os.environ.get("PERL_INDEX_DIR", INDEX_DIR))
+    run_gepa(backend, retriever, reflection, out, load_split("train", args.seed), pareto[:args.pareto_size],
+             budget=args.budget, minibatch=args.minibatch, seed=args.seed, batch_size=args.batch,
+             on_checkpoint=on_checkpoint)
+
+
+if __name__ == "__main__":
+    main()
