@@ -31,8 +31,10 @@ class FakeBackend:
 
     def __init__(self):
         self.rollouts = 0
+        self.calls = 0
 
     def chat(self, conversations, tools):
+        self.calls += 1
         replies = []
         for messages in conversations:
             if len(messages) == 2:
@@ -67,16 +69,17 @@ class FakeOpenAI:
         return SimpleNamespace(output_text=f"```\n{load_seed_prompt()}\nIMPROVED v{self.calls}\n```", usage=self.usage)
 
 
-def run(tmp_path, budget=10_000, cap=100.0, client=None, backend=None):
+def run(tmp_path, budget=10_000, cap=100.0, client=None, backend=None, proposals=4):
     backend = backend or FakeBackend()
     client = client or FakeOpenAI()
     lm = ReflectionModel("fake-model", cap_usd=cap, ledger=tmp_path / "reflection.json", client=client)
-    summary = run_gepa(backend, FakeRetriever(), lm, tmp_path, TRAIN, PARETO, budget=budget, log=lambda s: None)
+    summary = run_gepa(backend, FakeRetriever(), lm, tmp_path, TRAIN, PARETO, budget=budget, proposals=proposals,
+                       log=lambda s: None)
     return summary, backend, client
 
 
 def test_cost_cap_stops_the_run(tmp_path):
-    summary, _, client = run(tmp_path, budget=10_000, cap=5.0)
+    summary, _, client = run(tmp_path, budget=10_000, cap=5.0, proposals=1)
     # $2.20 per call: after the 3rd call ($6.60) no new candidate is proposed.
     assert client.calls == 3
     assert summary["stop_reason"] == "reflection_cost_cap"
@@ -85,6 +88,13 @@ def test_cost_cap_stops_the_run(tmp_path):
     assert summary["rollouts"] < 10_000
     ledger = json.loads((tmp_path / "reflection.json").read_text())
     assert ledger["cost_usd"] == pytest.approx(6.60)
+
+
+def test_cost_cap_with_parallel_proposals_overshoots_by_less_than_one_batch(tmp_path):
+    summary, _, client = run(tmp_path, budget=10_000, cap=5.0, proposals=4)
+    # one iteration's 4 parallel calls ($8.80) cross the $5 cap; no further iteration starts
+    assert client.calls == 4
+    assert summary["stop_reason"] == "reflection_cost_cap"
 
 
 def test_reflection_model_refuses_calls_over_the_cap(tmp_path):
@@ -105,19 +115,20 @@ def test_failing_reflection_model_stops_the_run(tmp_path):
     client.responses = SimpleNamespace(create=fail)
     summary, backend, _ = run(tmp_path, budget=10_000, client=client)
     assert summary["stop_reason"].startswith("reflection_failures")
-    # seed scoring, then at most three iterations (GEPA retries a failed reflection once per iteration)
-    assert backend.rollouts <= len(PARETO) + 3 * 3
+    # seed scoring, then one iteration's parent minibatches: its 4 calls and GEPA's 4 retries all failed
+    assert backend.rollouts == len(PARETO) + 3 * 4
 
 
-def test_rollout_count_is_every_rollout_and_within_budget(tmp_path):
-    budget = 60
-    summary, backend, _ = run(tmp_path, budget=budget)
+@pytest.mark.parametrize("proposals", [1, 4])
+def test_rollout_count_is_every_rollout_and_within_budget(tmp_path, proposals):
+    budget = 100
+    summary, backend, _ = run(tmp_path, budget=budget, proposals=proposals)
     assert summary["stop_reason"] == "rollout_budget"
-    # seed scoring (10) + every iteration's two minibatches (3 + 3) + Pareto scoring of accepted candidates (10)
+    # seed scoring (10) + every proposal's two minibatches (3 + 3) + Pareto scoring of accepted candidates (10)
     assert summary["rollouts"] == summary["rollouts_generated"] == backend.rollouts
     evaluations = [json.loads(line) for line in open(tmp_path / "evaluations.jsonl")]
     assert sum(e["questions"] for e in evaluations) == backend.rollouts
-    assert budget - (len(PARETO) + 6) < summary["rollouts"] <= budget
+    assert budget - (len(PARETO) + 6 * proposals) < summary["rollouts"] <= budget
     # the improved prompt was found, accepted and kept as best
     assert summary["best_pareto_reward"] > summary["seed_pareto_reward"]
     assert "IMPROVED" in (tmp_path / "best_prompt.txt").read_text()
@@ -126,6 +137,17 @@ def test_rollout_count_is_every_rollout_and_within_budget(tmp_path):
     assert candidates[1]["pareto_joint_f1"] == 1.0
     history = [json.loads(line) for line in open(tmp_path / "pareto_history.jsonl")]
     assert history[-1]["rollouts"] == summary["rollouts"]
+
+
+def test_one_lockstep_run_serves_several_prompts():
+    backend = FakeBackend()
+    adapter = PerlAdapter(backend, FakeRetriever(), [load_search_tool()])
+    seed, improved = load_seed_prompt(), load_seed_prompt() + "\nIMPROVED"
+    plain, better = adapter.batch_evaluate([({COMPONENT: seed}, TRAIN[:3]), ({COMPONENT: improved}, TRAIN[3:6])])
+    assert backend.calls == 2  # search round + answer round, all 6 questions together
+    assert plain.scores == [0.0] * 3 and all(s > 1 for s in better.scores)
+    assert [t["trace"]["messages"][0]["content"] for t in better.trajectories] == [improved] * 3
+    assert adapter.rollouts_generated == 6
 
 
 def test_resume_continues_without_rescoring_the_seed(tmp_path):

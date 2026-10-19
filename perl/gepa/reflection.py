@@ -10,7 +10,9 @@ The API key comes from OPENAI_API_KEY (locally, or from a Modal secret); it is n
 """
 
 import json
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REFLECTION_MODEL = "gpt-6-luna"
@@ -37,6 +39,7 @@ class ReflectionModel:
         self.calls = self.tokens_in = self.tokens_out = 0
         self.cost = 0.0
         self.consecutive_failures = 0  # GEPA swallows reflection errors; the run stops after a few in a row
+        self.lock = threading.Lock()
         if self.ledger and self.ledger.exists():
             saved = json.loads(self.ledger.read_text(encoding="utf-8"))
             self.calls, self.tokens_in, self.tokens_out = saved["calls"], saved["tokens_in"], saved["tokens_out"]
@@ -69,24 +72,34 @@ class ReflectionModel:
         start = time.time()
         try:
             response = self.client.responses.create(model=self.model, input=prompt)
+            usage = response.usage
+            if usage is None:
+                raise RuntimeError("the API response has no token usage, so the cost cap cannot be enforced")
         except Exception:
-            self.consecutive_failures += 1
+            with self.lock:
+                self.consecutive_failures += 1
             raise
-        self.consecutive_failures = 0
-        usage = response.usage
-        if usage is None:
-            self.consecutive_failures += 1
-            raise RuntimeError("the API response has no token usage, so the cost cap cannot be enforced")
         cost = usage.input_tokens * PRICE_IN + usage.output_tokens * PRICE_OUT
-        self.calls += 1
-        self.tokens_in += usage.input_tokens
-        self.tokens_out += usage.output_tokens
-        self.cost += cost
         text = response.output_text
-        self._record({"call": self.calls, "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
-                      "cost_usd": cost, "total_cost_usd": self.cost, "seconds": round(time.time() - start, 1),
-                      "reply": text})
+        with self.lock:
+            self.consecutive_failures = 0
+            self.calls += 1
+            self.tokens_in += usage.input_tokens
+            self.tokens_out += usage.output_tokens
+            self.cost += cost
+            self._record({"call": self.calls, "input_tokens": usage.input_tokens,
+                          "output_tokens": usage.output_tokens, "cost_usd": cost, "total_cost_usd": self.cost,
+                          "seconds": round(time.time() - start, 1), "reply": text})
         return text
+
+    def batch_complete(self, messages_list):
+        """Parallel proposals: GEPA sends one iteration's reflection prompts together. They run
+        concurrently; the cap is checked before the batch, so a batch can end at most
+        len(messages_list) - 1 calls past it."""
+        if self.cap_reached:
+            raise CostCapReached(f"reflection spend ${self.cost:.4f} has reached the ${self.cap_usd:.2f} cap")
+        with ThreadPoolExecutor(max_workers=len(messages_list)) as pool:
+            return list(pool.map(self, messages_list))
 
     def spend(self):
         return {"model": self.model, "calls": self.calls, "tokens_in": self.tokens_in,

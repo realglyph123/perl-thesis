@@ -6,9 +6,15 @@ Settings: seed prompt perl/harness/prompts/seed.txt; feedback set = the seed's t
 minibatches of 3; Pareto set = 300 questions of the seed's validation split (perl/data/splits.py);
 score = the GRPO reward; reflection model GPT-6 Luna; reflective mutation plus merge.
 
+Parallel proposals (Kernel, 2026-10-19): each iteration makes 4 proposals, each from its own
+Pareto-selected parent and its own minibatch, run in one vLLM batch with their reflection calls in
+parallel; the best improving proposal (if any) is scored on the Pareto set. Same rollouts per
+proposal as classic GEPA (--proposals 1), but the GPU is not idle waiting on 3-question batches
+and on the reflection API, so a run takes about a third of the time.
+
 Budget: 6,000 policy rollouts per run, every rollout counted (seed scoring, both minibatch
 evaluations of each iteration, Pareto scoring of accepted candidates). An iteration starts only if
-it cannot overrun the budget, so a run never exceeds it. Reflection spend has a hard cap ($8 a run):
+its worst case (2 x minibatch x proposals + Pareto set) cannot overrun the budget, so a run never exceeds it. Reflection spend has a hard cap ($8 a run):
 once reached, no new candidate is proposed and the run ends with the best candidate so far.
 
 Writes to --out (resumable: rerun the same command and it continues from the last iteration):
@@ -28,6 +34,8 @@ import time
 from pathlib import Path
 
 import gepa
+from gepa.strategies.proposal_sampling import IndependentSampling, SingleMutationSampling
+from gepa.strategies.proposal_selection import AllImprovements, BestImprovement
 
 from perl.data.splits import PARETO_SIZE, val_pools
 from perl.gepa.adapter import COMPONENT, PerlAdapter, prompt_sha
@@ -37,6 +45,7 @@ from perl.harness.format import load_search_tool, load_seed_prompt
 DATA = Path(os.environ.get("PERL_DATA_DIR", "data/processed"))
 ROLLOUT_BUDGET = 6000
 MINIBATCH = 3
+PROPOSALS = 4  # per iteration; 1 = classic one-at-a-time GEPA
 COST_CAP_USD = 8.0
 MERGE_SUBSAMPLE = 5  # questions a merge proposal is checked on before full Pareto scoring (GEPA default)
 PERFECT_REWARD = 1.15  # joint F1 1 + 0.05 x answer F1 1 + 0.1 x evidence recall 1
@@ -150,7 +159,7 @@ def load_split(split, seed):
 
 
 def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=ROLLOUT_BUDGET,
-             minibatch=MINIBATCH, seed=0, batch_size=100, on_checkpoint=None, log=print):
+             minibatch=MINIBATCH, proposals=PROPOSALS, seed=0, batch_size=100, on_checkpoint=None, log=print):
     """Evolve the seed prompt; returns the summary dict (also written to out_dir/summary.json)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -158,7 +167,8 @@ def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=R
     seed_prompt = load_seed_prompt()
     adapter = PerlAdapter(backend, retriever, [load_search_tool()], pareto_ids=[q["id"] for q in pareto],
                           batch_size=batch_size, out_dir=out_dir)
-    max_iteration = len(pareto) + max(2 * minibatch, MERGE_SUBSAMPLE)
+    # At most one candidate per iteration reaches Pareto scoring (BestImprovement), or a merge.
+    max_iteration = len(pareto) + max(2 * minibatch * proposals, MERGE_SUBSAMPLE)
     budget_stop = RolloutBudgetStopper(budget, max_iteration)
     cost_stop = CostCapStopper(reflection_lm, log)
     failure_stop = ReflectionFailureStopper(reflection_lm)
@@ -177,6 +187,8 @@ def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=R
         perfect_score=PERFECT_REWARD,
         skip_perfect_score=True,
         use_merge=True,  # "reflective mutation and system-aware merging" (C.4)
+        sampling_strategy=IndependentSampling(proposals) if proposals > 1 else SingleMutationSampling(),
+        selection_strategy=BestImprovement() if proposals > 1 else AllImprovements(),
         stop_callbacks=[budget_stop, cost_stop, failure_stop],
         callbacks=[HistoryRecorder(out_dir, reflection_lm, on_checkpoint)],
         run_dir=str(out_dir / "gepa"),
@@ -210,6 +222,7 @@ def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=R
                    "other (see gepa/run_log.txt)")
     summary = {
         "seed": seed, "pareto_size": len(pareto), "feedback_set_size": len(train), "minibatch": minibatch,
+        "proposals_per_iteration": proposals,
         "rollout_budget": budget,
         "rollouts": result.total_metric_calls,  # efficiency table: all policy rollouts of the run
         "rollouts_generated": adapter.rollouts_generated,  # plus any lost to preemption
@@ -268,6 +281,7 @@ def main(argv=None, on_checkpoint=None):
     parser.add_argument("--pareto-size", type=int, default=PARETO_SIZE, help="smaller for smoke tests (a prefix)")
     parser.add_argument("--budget", type=int, default=ROLLOUT_BUDGET, help="policy rollouts per run")
     parser.add_argument("--minibatch", type=int, default=MINIBATCH)
+    parser.add_argument("--proposals", type=int, default=PROPOSALS, help="per iteration; 1 = classic GEPA")
     parser.add_argument("--cost-cap", type=float, default=COST_CAP_USD, help="reflection spend cap, USD")
     parser.add_argument("--reflection-model", default=REFLECTION_MODEL)
     parser.add_argument("--backend", choices=["mlx", "vllm"], default="vllm")
@@ -293,7 +307,7 @@ def main(argv=None, on_checkpoint=None):
         backend = MLXBackend(temperature=0.0)
     retriever = Retriever.load(os.environ.get("PERL_INDEX_DIR", INDEX_DIR))
     run_gepa(backend, retriever, reflection, out, load_split("train", args.seed), pareto[:args.pareto_size],
-             budget=args.budget, minibatch=args.minibatch, seed=args.seed, batch_size=args.batch,
+             budget=args.budget, minibatch=args.minibatch, proposals=args.proposals, seed=args.seed, batch_size=args.batch,
              on_checkpoint=on_checkpoint)
 
 

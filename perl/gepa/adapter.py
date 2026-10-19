@@ -26,6 +26,29 @@ COMPONENT = "system_prompt"
 RESULT_HEADER = re.compile(r"^\[([0-9a-f]{16})\] (.*)$")  # "[doc_id] Title" lines of render_results
 
 
+PROMPT_SLOT = "<PERL_GEPA_SYSTEM_PROMPT>"
+
+
+class PerQuestionPrompts:
+    """Lets one run_episodes call use a different system prompt per question.
+
+    run_episodes is called with PROMPT_SLOT as the system prompt; on its first round every episode
+    is active and in question order, so the slot of conversation k is filled with prompts[k] before
+    the backend sees it. Episodes and their traces then hold the real prompt.
+    """
+
+    def __init__(self, backend, prompts):
+        self.backend = backend
+        self.prompts = prompts
+
+    def chat(self, conversations, tools):
+        if conversations and conversations[0][0]["content"] == PROMPT_SLOT:
+            assert len(conversations) == len(self.prompts)
+            for messages, prompt in zip(conversations, self.prompts):
+                messages[0]["content"] = prompt
+        return self.backend.chat(conversations, tools)
+
+
 def prompt_sha(prompt):
     return hashlib.sha256(prompt.encode()).hexdigest()[:12]
 
@@ -45,19 +68,43 @@ class PerlAdapter:
         if self.out_dir and self._counter_path.exists():
             self.rollouts_generated = json.loads(self._counter_path.read_text())["rollouts_generated"]
 
-    # GEPA calls this for minibatches (capture_traces=True) and for the Pareto set.
+    # GEPA calls evaluate() for single evaluations and batch_evaluate() for several (candidate, batch)
+    # pairs at once (parallel proposals, Pareto scoring); both share one lockstep run per chunk.
     def evaluate(self, batch, candidate, capture_traces=False):
-        prompt = candidate[COMPONENT]
-        kind = self._kind(batch)
-        if kind == "pareto" and (cached := self._load_pareto_cache(prompt)) is not None:
-            return cached  # a resumed run re-scores the seed prompt; reuse the first scoring
+        result = self.batch_evaluate([(candidate, batch)])[0]
+        return result if capture_traces else EvaluationBatch(outputs=result.outputs, scores=result.scores)
+
+    def batch_evaluate(self, items):
+        results = [None] * len(items)
+        todo = []  # (item index, prompt, question)
+        for i, (candidate, batch) in enumerate(items):
+            prompt = candidate[COMPONENT]
+            if self._kind(batch) == "pareto" and (cached := self._load_pareto_cache(prompt)) is not None:
+                results[i] = cached  # a resumed run re-scores the seed prompt; reuse the first scoring
+            else:
+                todo += [(i, prompt, q) for q in batch]
 
         start = time.time()
         episodes = []
-        for i in range(0, len(batch), self.batch_size):
-            episodes += run_episodes(batch[i:i + self.batch_size], self.backend, self.retriever, prompt, self.tools)
-        self.rollouts_generated += len(batch)
+        for c in range(0, len(todo), self.batch_size):
+            chunk = todo[c:c + self.batch_size]
+            backend = PerQuestionPrompts(self.backend, [prompt for _, prompt, _ in chunk])
+            episodes += run_episodes([q for _, _, q in chunk], backend, self.retriever, PROMPT_SLOT, self.tools)
+        self.rollouts_generated += len(todo)
+        seconds = time.time() - start
 
+        for i, (candidate, batch) in enumerate(items):
+            if results[i] is not None:
+                continue
+            mine = [e for (j, _, _), e in zip(todo, episodes) if j == i]
+            results[i] = self._score(mine, batch)
+            kind = self._kind(batch)
+            self._log(kind, candidate[COMPONENT], results[i].outputs, seconds * len(batch) / len(todo))
+            if kind == "pareto":
+                self._save_pareto_cache(candidate[COMPONENT], results[i])
+        return results
+
+    def _score(self, episodes, batch):
         outputs, scores, trajectories = [], [], []
         for episode, gold in zip(episodes, batch):
             pred = episode.prediction()
@@ -67,15 +114,8 @@ class PerlAdapter:
                             "finish": episode.finish, "searches": episode.searches, "reward": r,
                             "evidence_recall": evidence_recall(episode.seen, gold), **metrics})
             scores.append(r)
-            if capture_traces:
-                trajectories.append({"gold": gold, "trace": episode.trace()})
-
-        result = EvaluationBatch(outputs=outputs, scores=scores,
-                                 trajectories=trajectories if capture_traces else None)
-        self._log(kind, prompt, outputs, time.time() - start)
-        if kind == "pareto":
-            self._save_pareto_cache(prompt, result)
-        return result
+            trajectories.append({"gold": gold, "trace": episode.trace()})
+        return EvaluationBatch(outputs=outputs, scores=scores, trajectories=trajectories)
 
     def make_reflective_dataset(self, candidate, eval_batch, components_to_update):
         records = [self._feedback(t["trace"], t["gold"], out)

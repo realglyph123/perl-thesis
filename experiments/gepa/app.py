@@ -38,19 +38,21 @@ image = (
 
 @app.function(image=image, volumes={"/data": data, "/hf": hf_cache, "/runs": runs}, secrets=[openai_secret],
               gpu="L4", cpu=4.0, memory=16384, timeout=12 * 60 * 60)
-def evolve(seed: int, tag: str, pareto_size: int, budget: int, cost_cap: float, reflection_model: str, batch: int):
+def evolve(seed: int, tag: str, pareto_size: int, budget: int, cost_cap: float, reflection_model: str, batch: int,
+           proposals: int):
     if not os.environ.get("OPENAI_API_KEY"):
         raise RuntimeError("OPENAI_API_KEY is not set by the Modal secret")
     from perl.gepa import optimize
 
     optimize.main(["--seed", str(seed), "--out", f"/runs/gepa/{tag}", "--pareto-size", str(pareto_size),
                    "--budget", str(budget), "--cost-cap", str(cost_cap), "--reflection-model", reflection_model,
-                   "--backend", "vllm", "--max-model-len", "32768", "--batch", str(batch)],
+                   "--backend", "vllm", "--max-model-len", "32768", "--batch", str(batch),
+                   "--proposals", str(proposals)],
                   on_checkpoint=runs.commit)
     runs.commit()
 
 
 @app.local_entrypoint()
 def main(seed: int = 0, tag: str = "seed0", pareto_size: int = 300, budget: int = 6000, cost_cap: float = 8.0,
-         reflection_model: str = "gpt-6-luna", batch: int = 100):
-    evolve.remote(seed, tag, pareto_size, budget, cost_cap, reflection_model, batch)
+         reflection_model: str = "gpt-6-luna", batch: int = 100, proposals: int = 4):
+    evolve.remote(seed, tag, pareto_size, budget, cost_cap, reflection_model, batch, proposals)
