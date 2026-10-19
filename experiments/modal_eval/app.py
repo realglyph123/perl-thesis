@@ -31,8 +31,9 @@ def evaluate(split: str, n: int, tag: str, batch: int):
     import sys
     from perl.harness import run
 
+    # The full 262k context needs ~38 GB of KV cache; 32k fits the L4 and is twice the longest episode.
     sys.argv = ["run", "--backend", "vllm", "--split", split, "--n", str(n), "--batch", str(batch),
-                "--out", f"/runs/eval/{tag}"]
+                "--max-model-len", "32768", "--out", f"/runs/eval/{tag}"]
     run.main()
     runs.commit()
 

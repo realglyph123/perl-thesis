@@ -10,12 +10,14 @@ Both render prompts with the model's own chat template, so they see identical te
 """
 
 MLX_MODEL = "mlx-community/Qwen3-4B-Instruct-2507-4bit"  # Qwen/Qwen3-4B-Instruct-2507, 4-bit
-MAX_TURN_TOKENS = 1024
+# No length cap on turns (docs/training-plan.md): a turn may run to the end of the model's context.
+# Episode length is bounded by the search limit and paragraph truncation instead (decisions 1 and 4).
+MODEL_CONTEXT = 262_144
 
 
 class MLXBackend:
     def __init__(self, model=MLX_MODEL, temperature=0.0, top_p=0.8, top_k=20,
-                 max_tokens=MAX_TURN_TOKENS):
+                 max_tokens=MODEL_CONTEXT):
         from mlx_lm import load
         from mlx_lm.sample_utils import make_sampler
 
@@ -41,21 +43,32 @@ VLLM_MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 
 
 class VLLMBackend:
+    """max_model_len is the model's context unless it does not fit the GPU's KV cache; then pass the
+    largest length that does (32k on an L4: still twice the ~15k-token longest possible episode)."""
+
     def __init__(self, model=VLLM_MODEL, temperature=0.0, top_p=0.8, top_k=20,
-                 max_tokens=MAX_TURN_TOKENS, max_model_len=8192, gpu_memory_utilization=0.85):
+                 max_model_len=MODEL_CONTEXT, gpu_memory_utilization=0.85):
         from vllm import LLM, SamplingParams
 
         self.llm = LLM(model=model, max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization)
         self.tokenizer = self.llm.get_tokenizer()
+        self.max_model_len = max_model_len
+        # max_tokens=None: generate until end of turn or the end of the context, never a fixed cap.
         # temperature 0 = greedy, for deterministic evaluation; top_p/top_k only apply when sampling
-        self.params = (SamplingParams(temperature=temperature, top_p=top_p, top_k=top_k, max_tokens=max_tokens)
-                       if temperature > 0 else SamplingParams(temperature=0.0, max_tokens=max_tokens))
+        self.params = (SamplingParams(temperature=temperature, top_p=top_p, top_k=top_k, max_tokens=None)
+                       if temperature > 0 else SamplingParams(temperature=0.0, max_tokens=None))
         self.settings = {"backend": "vllm", "model": model, "temperature": temperature,
-                         "top_p": top_p, "top_k": top_k, "max_tokens": max_tokens}
+                         "top_p": top_p, "top_k": top_k, "max_model_len": max_model_len}
 
     def chat(self, conversations, tools):
         prompts = [self.tokenizer.apply_chat_template(messages, tools=tools, add_generation_prompt=True,
                                                       tokenize=False)
                    for messages in conversations]
-        outputs = self.llm.generate(prompts, self.params, use_tqdm=False)
-        return [o.outputs[0].text for o in outputs]
+        # A conversation that already fills the context cannot take another turn (vLLM would reject the
+        # whole batch); it gets an empty reply, which ends the episode unanswered.
+        fits = [i for i, p in enumerate(prompts) if len(self.tokenizer.encode(p)) < self.max_model_len]
+        outputs = self.llm.generate([prompts[i] for i in fits], self.params, use_tqdm=False)
+        replies = [""] * len(prompts)
+        for i, o in zip(fits, outputs):
+            replies[i] = o.outputs[0].text
+        return replies
