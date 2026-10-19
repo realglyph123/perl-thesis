@@ -15,16 +15,23 @@ def evidence_recall(retrieved, gold):
     return len(facts & set(retrieved)) / len(facts)
 
 
-def reward(pred, retrieved, gold, score=None):
+def productive_share(productive_searches, gold):
+    """Searches that surfaced a gold paragraph not seen earlier, per gold paragraph (hop)."""
+    return productive_searches / len(gold["supporting_facts"])
+
+
+def reward(pred, retrieved, gold, score=None, productive_searches=0, productive_weight=0.0):
     """pred: {"answer", "cited"}; retrieved: doc_ids shown to the model; gold: a processed record.
 
     `score` defaults to perl.eval.score, so the reward uses exactly the evaluation metrics.
+    `productive_weight` is the candidate search-depth term under test (0 = decision 3 as recorded).
     """
     if score is None:
         from perl.eval import score
     s = score(pred, gold)
     return (s["joint_f1"] + ANSWER_F1_WEIGHT * s["ans_f1"]
-            + EVIDENCE_WEIGHT * evidence_recall(retrieved, gold))
+            + EVIDENCE_WEIGHT * evidence_recall(retrieved, gold)
+            + productive_weight * productive_share(productive_searches, gold))
 
 
 def episode_reward(episode, gold, score=None):

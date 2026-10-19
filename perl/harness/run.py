@@ -10,6 +10,7 @@ Writes to --out:
 
 import argparse
 import json
+import os
 import random
 import time
 from collections import Counter
@@ -18,7 +19,7 @@ from pathlib import Path
 from perl.harness.format import MAX_SEARCHES, TOP_K, load_search_tool, load_seed_prompt
 from perl.harness.loop import run_episodes
 
-DATA = Path("data/processed")
+DATA = Path(os.environ.get("PERL_DATA_DIR", "data/processed"))
 
 
 def load_questions(split, seed, n, sample_seed=0):
@@ -57,17 +58,23 @@ def main():
     parser.add_argument("--seed", type=int, default=0, help="cross-validation seed (train/val)")
     parser.add_argument("--n", type=int, default=50, help="questions to sample; 0 = all")
     parser.add_argument("--batch", type=int, default=5, help="questions run in lockstep (10 ran out of memory on a 16 GB Mac)")
-    parser.add_argument("--model", default=None, help="MLX model repo (default: 4-bit Qwen3-4B-Instruct-2507)")
+    parser.add_argument("--backend", choices=["mlx", "vllm"], default="mlx")
+    parser.add_argument("--model", default=None,
+                        help="model repo (default: 4-bit Qwen3-4B-Instruct-2507 for mlx, full precision for vllm)")
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    from perl.harness.backends import MLXBackend
     from perl.retrieval import Retriever
+    from perl.retrieval.bm25 import INDEX_DIR
 
     questions = load_questions(args.split, args.seed, args.n)
-    backend = MLXBackend(**({"model": args.model} if args.model else {}), temperature=args.temperature)
-    retriever = Retriever.load()
+    if args.backend == "vllm":
+        from perl.harness.backends import VLLMBackend as Backend
+    else:
+        from perl.harness.backends import MLXBackend as Backend
+    backend = Backend(**({"model": args.model} if args.model else {}), temperature=args.temperature)
+    retriever = Retriever.load(os.environ.get("PERL_INDEX_DIR", INDEX_DIR))
     system_prompt, tools = load_seed_prompt(), [load_search_tool()]
 
     out = Path(args.out)
