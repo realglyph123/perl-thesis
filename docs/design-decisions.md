@@ -149,6 +149,10 @@ Decided 2026-10-19 (Kernel asked Claude to set it). **$30 in total**, separate f
 - **Expected spend:** 6,000 rollouts with minibatches of 3 and a 300-question Pareto set give about 250 reflection calls (at most ~1,000). Each call carries about 3–5k input tokens (3 condensed trajectories with feedback) plus the reply, so the expected spend is well under $1 per run. The cap guards against runaway output.
 - Set a matching hard limit in the OpenAI dashboard as a second guard.
 
+## 9. Cross-validation seeds
+
+Decided 2026-10-19 by Kernel. **One cross-validation seed (seed 0) for Conditions A, B and C**; seeds 1–2 run only if time and budget allow. This differs from the manuscript's 3 seeds, so Ch. III needs updating. The code keeps the seed as a parameter. With one GEPA run, decision 8's $30 leaves room: the run is still capped at $8.
+
 ## GEPA settings as implemented (Condition B and PERL Stage 1)
 
 The values come from `docs/training-plan.md` section 4. The code is in `perl/gepa/`; it runs on Modal with `experiments/gepa/app.py`.

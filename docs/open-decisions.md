@@ -34,7 +34,7 @@ The training plan these refer to is `docs/training-plan.md` in [PR #5](https://g
 
 | # | Decision | When |
 |---|---|---|
-| 12 | Number of seeds (3 or 2) and the step cap | Budget gate after the first full run (Condition C, seed 0), from its measured cost and plateau step |
+| 12 | Number of seeds (3 or 2) and the step cap | **Seeds settled 2026-10-19: seed 0 only** for A/B/C (design decision 9); step cap still from the first full run |
 
 ## Direction given; needs doing, not deciding
 
