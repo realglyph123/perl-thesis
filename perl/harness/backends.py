@@ -42,6 +42,27 @@ class MLXBackend:
 VLLM_MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 
 
+def merge_adapter(adapter, out_dir, base=VLLM_MODEL):
+    """Fold a trained LoRA adapter into the bf16 base model and save it to out_dir for vLLM.
+
+    This is what TRL does when it syncs the policy into vLLM during training, so evaluation scores
+    the same weights validation saw. Runs on the CPU, before vLLM takes the GPU.
+    """
+    import gc
+
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    model = AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16)
+    model = PeftModel.from_pretrained(model, adapter).merge_and_unload()
+    model.save_pretrained(out_dir)
+    AutoTokenizer.from_pretrained(base).save_pretrained(out_dir)
+    del model
+    gc.collect()
+    return str(out_dir)
+
+
 class VLLMBackend:
     """max_model_len is the model's context unless it does not fit the GPU's KV cache; then pass the
     largest length that does (32k on an L4: still twice the ~15k-token longest possible episode).
