@@ -41,12 +41,12 @@ def thirds(values):
 
 
 def last_attempt(rows):
-    """A preempted container restarts the arm from step 1 and appends to the same log; keep the last attempt."""
-    start = 0
-    for i in range(1, len(rows)):
-        if rows[i]["step"] < rows[i - 1]["step"]:
-            start = i
-    return rows[start:]
+    """A restarted container appends to the same log from its last checkpoint (or from step 1, before
+    checkpointing); repeated steps keep the record of the latest attempt."""
+    latest = {}
+    for row in rows:
+        latest[row["step"]] = row
+    return [latest[step] for step in sorted(latest)]
 
 
 def main(root):

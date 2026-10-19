@@ -3,6 +3,7 @@
   modal run experiments/dapo_ablation/app.py::prepare           # CPU: download the model into a volume
   modal run experiments/dapo_ablation/app.py::smoke --gpu a100  # 4 steps of the baseline arm, measures speed
   modal run --detach experiments/dapo_ablation/app.py::ablation --max-steps N --minutes M   # L4 x 4, in parallel
+  modal run experiments/dapo_ablation/app.py::resume_smoke      # checkpoint, stop, resume (decision 6)
 
 --detach keeps the run alive if the local client disconnects; metrics are written per step to
 /runs/dapo-ablation/<tag>/<arm>/log.jsonl and committed every few steps.
@@ -44,16 +45,20 @@ def download_model():
     return path
 
 
-@app.function(image=image, volumes=VOLUMES, timeout=60 * 60, **GPU_KW)
+# One input per container: a second call must not inherit the first one's GPU memory, and a restart
+# after preemption gets a fresh container anyway.
+@app.function(image=image, volumes=VOLUMES, timeout=60 * 60, single_use_containers=True, **GPU_KW)
 def train_arm(arm: str, max_steps: int, minutes: float, tag: str, profile: str = "l4",
-              experiment: str = "dapo-ablation"):
+              experiment: str = "dapo-ablation", overrides: dict | None = None):
+    """If Modal preempts the container, it reruns this with the same input, which resumes from the
+    latest checkpoint in the run folder."""
     import torch
     from perl.train.grpo import ARMS, DEPTH_ARMS, PROFILES, train
 
     arms = DEPTH_ARMS if experiment == "search-depth" else ARMS
     out = f"/runs/{experiment}/{tag}/{arm}"
     summary = train(arm, TRAIN, out, max_steps=max_steps, minutes=minutes, flush=runs.commit,
-                    arms=arms, **PROFILES[profile])
+                    arms=arms, **{**PROFILES[profile], **(overrides or {})})
     summary["profile"] = profile
     summary["gpu"] = torch.cuda.get_device_name(0)
     summary["peak_gpu_memory_gb"] = round(torch.cuda.max_memory_allocated() / 1e9, 1)
@@ -70,6 +75,16 @@ def prepare():
 def smoke(gpu: str = "l4"):
     fn = train_arm.with_options(**GPUS[gpu])
     print(fn.remote("baseline", max_steps=4, minutes=12, tag=f"smoke-{gpu}", profile=gpu))
+
+
+@app.local_entrypoint()
+def resume_smoke(gpu: str = "a100", tag: str = "smoke-resume", resume_only: bool = False):
+    """Checkpoint after step 2 and stop, as a preemption would, then restart in a new container and
+    finish 4 steps. --resume-only runs just the second half on an existing run folder."""
+    fn = train_arm.with_options(**GPUS[gpu])
+    if not resume_only:
+        print(fn.remote("baseline", 4, 12, tag, gpu, overrides={"save_steps": 2, "stop_at": 2}))
+    print(fn.remote("baseline", 4, 12, tag, gpu, overrides={"save_steps": 2}))
 
 
 @app.local_entrypoint()
