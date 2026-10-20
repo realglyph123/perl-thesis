@@ -56,6 +56,10 @@ PERFECT_REWARD = 1.15  # joint F1 1 + 0.05 x answer F1 1 + 0.1 x evidence recall
 # not batch-invariant (the seed scored 0.184 and 0.195 on the same 30 questions in two runs), so GEPA's
 # strict ">" would spend a full Pareto scoring on noise-level gains such as 0.158 -> 0.159.
 MIN_GAIN = 0.01
+# Jev reranking spend cap per process (PERL_JEV_MAX_COST), separate from the reflection cap. A
+# 6,000-rollout run makes ~7,000 searches, ~$1.40 at ~$0.0002 each. Reaching it stops the run
+# (check_retriever), so B never mixes reranked and plain-hybrid searches.
+JEV_MAX_COST = 5.0
 
 REFLECTION_TEMPLATE = """I provided an assistant with the following system prompt:
 ```
@@ -63,7 +67,7 @@ REFLECTION_TEMPLATE = """I provided an assistant with the following system promp
 ```
 
 The assistant is a research agent answering multi-hop questions. It has one tool, `search`, which runs a \
-BM25 query over a collection of Wikipedia paragraphs and returns up to 8 paragraphs, each starting with its ID \
+query over a collection of Wikipedia paragraphs and returns up to 8 paragraphs, each starting with its ID \
 in square brackets and its title. It may search at most 6 times per question. Its final turn must contain \
 <answer> short answer </answer> and <cite> supporting paragraph IDs, separated by commas </cite>; without \
 <answer>, joint F1 and answer F1 are 0. The tool definition is fixed; only the system prompt above can change.
@@ -131,6 +135,26 @@ class ReflectionFailureStopper:
     def __call__(self, state):
         self.fired = getattr(self.lm, "consecutive_failures", 0) >= self.limit
         return self.fired
+
+
+class RetrieverDegraded(RuntimeError):
+    pass
+
+
+def tool_settings(retriever):
+    """The retrieval tool's settings, as perl.retrieval reports them (kind, models, Jev stats)."""
+    import perl.retrieval as retrieval
+
+    return retrieval.retriever_settings(retriever)
+
+
+def check_retriever(retriever):
+    """Stop loudly if any Jev search was capped or failed: those searches silently keep the plain
+    hybrid order, and Condition B must use one retrieval tool throughout (manuscript assumption 2)."""
+    stats = tool_settings(retriever).get("jev_stats") or {}
+    if stats.get("capped_searches") or stats.get("failed_searches"):
+        raise RetrieverDegraded(f"Jev reranking did not run for every search ({stats}); stopping so the run "
+                                "does not mix retrievers. Fix the cause and rerun the same command to resume.")
 
 
 class StridedBatchSampler(EpochShuffledBatchSampler):
@@ -204,7 +228,7 @@ def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=R
     start = time.time()
     seed_prompt = load_seed_prompt()
     adapter = PerlAdapter(backend, retriever, [load_search_tool()], pareto_ids=[q["id"] for q in pareto],
-                          batch_size=batch_size, out_dir=out_dir)
+                          batch_size=batch_size, out_dir=out_dir, check_tool=lambda: check_retriever(retriever))
     # At most one candidate per iteration reaches Pareto scoring (BestImprovement), or a merge.
     max_iteration = len(pareto) + max(2 * minibatch * proposals, MERGE_SUBSAMPLE)
     budget_stop = RolloutBudgetStopper(budget, max_iteration)
@@ -213,11 +237,13 @@ def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=R
     if len(pareto) > budget:
         raise ValueError(f"scoring the seed on {len(pareto)} Pareto questions alone exceeds the budget of {budget}")
     # A resumed run must be the same run: refuse to continue GEPA state built with other settings.
-    identity = {"seed": seed, "pareto_ids": [q["id"] for q in pareto], "minibatch": minibatch, "proposals": proposals}
+    identity = {"seed": seed, "pareto_ids": [q["id"] for q in pareto], "minibatch": minibatch, "proposals": proposals,
+                "retriever": tool_settings(retriever)["retriever"]}
     identity_path = out_dir / "run_identity.json"
     if identity_path.exists():
         if json.loads(identity_path.read_text(encoding="utf-8")) != identity:
-            raise ValueError(f"{out_dir} holds a run with a different seed, Pareto set, minibatch or proposals; "
+            raise ValueError(f"{out_dir} holds a run with a different seed, Pareto set, minibatch, proposals or "
+                             "retriever; "
                              "use another --out")
     else:
         identity_path.write_text(json.dumps(identity) + "\n", encoding="utf-8")
@@ -281,6 +307,8 @@ def run_gepa(backend, retriever, reflection_lm, out_dir, train, pareto, budget=R
         "best_pareto_joint_f1": best["pareto_joint_f1"],
         "seed_pareto_reward": candidates[0]["pareto_reward"], "seed_pareto_joint_f1": candidates[0]["pareto_joint_f1"],
         "generation": getattr(backend, "settings", None),
+        # kind, models and, for hybrid-jev, this attempt's Jev stats (requests, failed/capped searches, cost)
+        "retriever": tool_settings(retriever),
         "seconds_this_attempt": round(time.time() - start),
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
@@ -305,13 +333,14 @@ def main(argv=None, on_checkpoint=None):
     parser.add_argument("--batch", type=int, default=100, help="questions run in lockstep")
     args = parser.parse_args(argv)
 
-    from perl.retrieval import Retriever
-    from perl.retrieval.bm25 import INDEX_DIR
+    os.environ.setdefault("PERL_JEV_MAX_COST", str(JEV_MAX_COST))
+    from perl.retrieval import load_retriever
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "config.jsonl", "a", encoding="utf-8") as f:  # one line per attempt (resumes add lines)
-        f.write(json.dumps({**vars(args), "time": time.time()}) + "\n")
+        f.write(json.dumps({**vars(args), "retriever": os.environ.get("PERL_RETRIEVER", "bm25"),
+                            "jev_max_cost": os.environ["PERL_JEV_MAX_COST"], "time": time.time()}) + "\n")
     reflection = ReflectionModel(args.reflection_model, cap_usd=args.cost_cap, ledger=out / "reflection.json")
     reflection.check()
     pareto, _ = val_pools(args.seed)
@@ -322,7 +351,7 @@ def main(argv=None, on_checkpoint=None):
     else:
         from perl.harness.backends import MLXBackend
         backend = MLXBackend(temperature=0.0)
-    retriever = Retriever.load(os.environ.get("PERL_INDEX_DIR", INDEX_DIR))
+    retriever = load_retriever()  # PERL_RETRIEVER: bm25, dense, hybrid or hybrid-jev
     run_gepa(backend, retriever, reflection, out, load_questions("train", args.seed, 0), pareto[:args.pareto_size],
              budget=args.budget, minibatch=args.minibatch, proposals=args.proposals, seed=args.seed, batch_size=args.batch,
              on_checkpoint=on_checkpoint)

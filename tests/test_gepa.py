@@ -9,7 +9,9 @@ pytest.importorskip("gepa")
 
 from perl.data.splits import DATA, GRPO_VAL_SIZE, PARETO_SIZE, val_pools  # noqa: E402
 from perl.gepa.adapter import COMPONENT, PerlAdapter  # noqa: E402
-from perl.gepa.optimize import MIN_GAIN, MarginAcceptance, run_gepa  # noqa: E402
+import perl.retrieval  # noqa: E402
+from perl.gepa import optimize  # noqa: E402
+from perl.gepa.optimize import MIN_GAIN, MarginAcceptance, RetrieverDegraded, run_gepa  # noqa: E402
 from perl.gepa.reflection import CostCapReached, ReflectionModel  # noqa: E402
 from perl.harness.format import load_search_tool, load_seed_prompt  # noqa: E402
 
@@ -55,6 +57,39 @@ class FakeRetriever:
         return [[] for _ in queries]
 
 
+class FakeJevRetriever(FakeRetriever):
+    """Reports settings like perl.retrieval's JevRetriever; a search after `fail_after` searches fails."""
+
+    def __init__(self, fail_after=None, stat="failed_searches"):
+        self.searches = 0
+        self.fail_after = fail_after
+        self.stat = stat
+        self.stats = {"requests": 0, "failed_searches": 0, "capped_searches": 0, "cost": 0.0}
+
+    def search_batch(self, queries, k=8):
+        for _ in queries:
+            self.searches += 1
+            if self.fail_after is not None and self.searches > self.fail_after:
+                self.stats[self.stat] += 1
+            else:
+                self.stats["requests"] += 1
+                self.stats["cost"] += 0.0002
+        return super().search_batch(queries, k)
+
+    def settings(self):
+        return {"retriever": "hybrid-jev", "rerank_depth": 20, "jev_stats": dict(self.stats)}
+
+
+@pytest.fixture(autouse=True)
+def retriever_interface(monkeypatch):
+    """perl.retrieval.retriever_settings as perl/retrieval/__init__.py defines it, until that file is
+    merged into this branch (afterwards the real function is used)."""
+    if not hasattr(perl.retrieval, "retriever_settings"):
+        monkeypatch.setattr(perl.retrieval, "retriever_settings",
+                            lambda r: r.settings() if hasattr(r, "settings") else {"retriever": "bm25"},
+                            raising=False)
+
+
 class FakeOpenAI:
     """Each reply proposes a new prompt; each call reports 1M input and 2M output tokens ($2.20)."""
 
@@ -69,11 +104,12 @@ class FakeOpenAI:
         return SimpleNamespace(output_text=f"```\n{load_seed_prompt()}\nIMPROVED v{self.calls}\n```", usage=self.usage)
 
 
-def run(tmp_path, budget=10_000, cap=100.0, client=None, backend=None, proposals=4):
+def run(tmp_path, budget=10_000, cap=100.0, client=None, backend=None, proposals=4, retriever=None):
     backend = backend or FakeBackend()
     client = client or FakeOpenAI()
     lm = ReflectionModel("fake-model", cap_usd=cap, ledger=tmp_path / "reflection.json", client=client)
-    summary = run_gepa(backend, FakeRetriever(), lm, tmp_path, TRAIN, PARETO, budget=budget, proposals=proposals,
+    summary = run_gepa(backend, retriever or FakeRetriever(), lm, tmp_path, TRAIN, PARETO, budget=budget,
+                       proposals=proposals,
                        log=lambda s: None)
     return summary, backend, client
 
@@ -261,3 +297,48 @@ def test_acceptance_needs_a_minimum_gain():
     proposal = lambda before, after: SimpleNamespace(subsample_scores_before=before, subsample_scores_after=after)
     assert not accept(proposal([0.158], [0.159]), None)
     assert accept(proposal([0.158], [0.158 + MIN_GAIN]), None)
+
+
+def test_retriever_kind_comes_from_the_environment_and_is_recorded(tmp_path, monkeypatch):
+    from perl.harness import backends
+
+    loaded = []
+
+    def load_retriever(kind=None):  # stands in for perl.retrieval.load_retriever (reads PERL_RETRIEVER)
+        import os
+        loaded.append(os.environ["PERL_RETRIEVER"])
+        return FakeJevRetriever() if os.environ["PERL_RETRIEVER"] == "hybrid-jev" else FakeRetriever()
+
+    monkeypatch.setenv("PERL_RETRIEVER", "hybrid-jev")
+    monkeypatch.delenv("PERL_JEV_MAX_COST", raising=False)
+    monkeypatch.setattr(perl.retrieval, "load_retriever", load_retriever, raising=False)
+    monkeypatch.setattr(backends, "MLXBackend", lambda **kw: FakeBackend())
+    monkeypatch.setattr(optimize, "val_pools", lambda seed: (PARETO, []))
+    monkeypatch.setattr(optimize, "load_questions", lambda split, seed, n: TRAIN)
+    monkeypatch.setattr(optimize, "ReflectionModel",
+                        lambda model, cap_usd, ledger: ReflectionModel(model, cap_usd, ledger, client=FakeOpenAI()))
+    optimize.main(["--out", str(tmp_path), "--backend", "mlx", "--budget", "40"])
+
+    assert loaded == ["hybrid-jev"]
+    summary = json.loads((tmp_path / "summary.json").read_text())
+    assert summary["retriever"]["retriever"] == "hybrid-jev"
+    assert summary["retriever"]["jev_stats"]["requests"] > 0
+    assert json.loads((tmp_path / "run_identity.json").read_text())["retriever"] == "hybrid-jev"
+    config = json.loads((tmp_path / "config.jsonl").read_text().splitlines()[-1])
+    assert config["retriever"] == "hybrid-jev" and float(config["jev_max_cost"]) == optimize.JEV_MAX_COST
+
+
+@pytest.mark.parametrize("stat", ["failed_searches", "capped_searches"])
+def test_a_failed_or_capped_jev_search_stops_the_run(tmp_path, stat):
+    retriever = FakeJevRetriever(fail_after=len(PARETO) + 5, stat=stat)  # fails during the first iteration
+    with pytest.raises(RetrieverDegraded, match=stat):
+        run(tmp_path, retriever=retriever)
+    # the rollouts generated before the stop are still counted
+    assert json.loads((tmp_path / "rollouts.json").read_text())["rollouts_generated"] > len(PARETO)
+    assert not (tmp_path / "summary.json").exists()
+
+
+def test_resume_refuses_a_different_retriever(tmp_path):
+    run(tmp_path, budget=40)
+    with pytest.raises(ValueError):
+        run(tmp_path, budget=60, retriever=FakeJevRetriever())

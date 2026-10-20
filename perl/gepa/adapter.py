@@ -33,8 +33,11 @@ def prompt_sha(prompt):
 class PerlAdapter:
     propose_new_texts = None  # GEPA's default reflective proposer writes the new prompt
 
-    def __init__(self, backend, retriever, tools, pareto_ids=(), batch_size=100, out_dir=None):
+    def __init__(self, backend, retriever, tools, pareto_ids=(), batch_size=100, out_dir=None, check_tool=None):
+        """check_tool: called after every lockstep chunk; raises to stop the run if the retrieval tool
+        did not behave as configured (e.g. a Jev search that fell back to plain hybrid)."""
         self.backend = backend
+        self.check_tool = check_tool
         self.retriever = retriever
         self.tools = tools
         self.pareto_ids = list(pareto_ids)
@@ -68,7 +71,13 @@ class PerlAdapter:
             chunk = todo[c:c + self.batch_size]
             episodes += run_episodes([q for _, _, q in chunk], self.backend, self.retriever,
                                      [prompt for _, prompt, _ in chunk], self.tools)
-        self.rollouts_generated += len(todo)
+            self.rollouts_generated += len(chunk)
+            if self.check_tool:
+                try:
+                    self.check_tool()
+                except Exception:
+                    self._save_counter()  # these rollouts were generated, even though the run stops here
+                    raise
         seconds = time.time() - start
 
         for i, (candidate, batch) in enumerate(items):
@@ -179,7 +188,11 @@ class PerlAdapter:
                "rollouts_generated": self.rollouts_generated, "seconds": round(seconds, 1), **mean}
         with open(self.out_dir / "evaluations.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
-        self._counter_path.write_text(json.dumps({"rollouts_generated": self.rollouts_generated}) + "\n")
+        self._save_counter()
+
+    def _save_counter(self):
+        if self.out_dir:
+            self._counter_path.write_text(json.dumps({"rollouts_generated": self.rollouts_generated}) + "\n")
 
     def _pareto_cache_path(self, prompt):
         return self.out_dir / "pareto_cache" / f"{prompt_sha(prompt)}.json"
