@@ -5,7 +5,6 @@ decisions 1 and 4) and perl.reward (decision 3), so training sees the same tool 
 as evaluation.
 """
 
-import os
 from statistics import mean
 
 from perl.harness.format import (
@@ -17,12 +16,11 @@ _retriever = None
 
 
 def get_retriever():
-    """BM25 index, loaded once per process and shared by every environment instance."""
+    """The retrieval tool (PERL_RETRIEVER), loaded once per process and shared by every environment instance."""
     global _retriever
     if _retriever is None:
-        from perl.retrieval import Retriever
-        from perl.retrieval.bm25 import INDEX_DIR
-        _retriever = Retriever.load(os.environ.get("PERL_INDEX_DIR", INDEX_DIR))
+        from perl.retrieval import load_retriever
+        _retriever = load_retriever()
     return _retriever
 
 

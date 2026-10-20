@@ -85,11 +85,12 @@ def main():
                         help="vllm only: a trained LoRA adapter folder (e.g. a GRPO run's val/step-N), merged into the model")
     parser.add_argument("--system-prompt", default=None,
                         help="file with the system prompt (default: the seed prompt), e.g. GEPA's evolved prompt")
+    parser.add_argument("--oracle", action="store_true",
+                        help="oracle-retrieval reference: give each question its gold paragraphs, no search tool")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    from perl.retrieval import Retriever
-    from perl.retrieval.bm25 import INDEX_DIR
+    from perl.retrieval import load_retriever, retriever_settings
 
     questions = load_questions(args.split, args.seed, args.n, pool=args.pool)
     if args.adapter:
@@ -107,22 +108,38 @@ def main():
     if args.backend == "vllm" and args.max_model_len:
         options["max_model_len"] = args.max_model_len
     backend = Backend(**options, temperature=args.temperature)
-    retriever = Retriever.load(os.environ.get("PERL_INDEX_DIR", INDEX_DIR))
-    system_prompt = (Path(args.system_prompt).read_text(encoding="utf-8").strip() if args.system_prompt
-                     else load_seed_prompt())
+    retriever = load_retriever()
+    if args.system_prompt:
+        system_prompt = Path(args.system_prompt).read_text(encoding="utf-8").strip()
+    elif args.oracle:
+        from perl.harness.oracle import load_oracle_prompt
+
+        system_prompt = load_oracle_prompt()
+    else:
+        system_prompt = load_seed_prompt()
     tools = [load_search_tool()]
+    if args.oracle:
+        from perl.harness.oracle import run_oracle
+
+        docs_by_id = {d["doc_id"]: d for d in retriever.docs}
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     episodes, start = [], time.time()
     for i in range(0, len(questions), args.batch):
-        episodes += run_episodes(questions[i:i + args.batch], backend, retriever, system_prompt, tools)
+        batch = questions[i:i + args.batch]
+        if args.oracle:
+            episodes += run_oracle(batch, backend, docs_by_id, system_prompt)
+        else:
+            episodes += run_episodes(batch, backend, retriever, system_prompt, tools)
         print(f"{len(episodes)}/{len(questions)} questions, {time.time() - start:.0f}s", flush=True)
 
     write_jsonl(out / "predictions.jsonl", [e.prediction() for e in episodes])
     write_jsonl(out / "traces.jsonl", [e.trace() for e in episodes])
     summary = {"split": args.split, "seed": args.seed, "pool": args.pool, "adapter": args.adapter,
-               "system_prompt": args.system_prompt or "seed", "max_searches": MAX_SEARCHES, "retrieval_k": TOP_K,
+               "oracle": args.oracle, "system_prompt": args.system_prompt or ("oracle" if args.oracle else "seed"),
+               "max_searches": 0 if args.oracle else MAX_SEARCHES, "retrieval_k": TOP_K,
+               "retrieval": retriever_settings(retriever),
                "generation": backend.settings, "seconds": round(time.time() - start),
                "scores": mean_scores(episodes, questions), **summarize(episodes)}
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
