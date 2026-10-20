@@ -35,8 +35,9 @@ image = (
 )
 
 
-# The full test set (3,898 questions) takes ~45 min on an L4; the merge adds a few minutes. A greedy
-# repetition loop (no token cap) can hold one batch for ~25 min, hence the 6 h limit.
+# The full test set (3,898 questions) takes ~45 min on an L4; the merge adds a few minutes. Before the
+# per-reply cap (backends.MAX_REPLY_TOKENS) a greedy repetition loop held one batch for ~25 min; the 6 h
+# limit leaves room for that.
 @app.function(image=image, volumes={"/data": data, "/hf": hf_cache, "/runs": runs},
               gpu="L4", cpu=4.0, memory=32768, timeout=6 * 60 * 60,
               secrets=[modal.Secret.from_name("openrouter-secret")])  # Jev, for --retriever hybrid-jev

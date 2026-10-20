@@ -13,7 +13,6 @@ import shutil
 import time
 from pathlib import Path
 
-from perl.harness.backends import MODEL_CONTEXT
 from perl.harness.format import load_seed_prompt
 from perl.train.validation import best_record
 
@@ -42,7 +41,9 @@ SHARED = {
     "gradient_accumulation_steps": 10,  # 10 rollouts = two groups per optimizer step
     "steps_per_generation": 20,         # 4 questions x G generated, then 2 optimizer steps on them: the second
                                         # is off-policy, so clipping (and clip-higher) can take effect
-    "max_completion_length": MODEL_CONTEXT,  # no cap (training plan): the model's own context, never binds
+    # Whole rollout incl. tool results (TRL also uses it as each turn's max_tokens): 8x the longest measured
+    # episode (4,164 tokens) and >2x the ~15k design maximum, so it only stops repetition loops sooner.
+    "max_completion_length": 32_768,
     "model_init_kwargs": {"dtype": "bfloat16"},
     "max_tool_calling_iterations": 7,  # the environment itself enforces the 6-search limit
     "temperature": 0.7, "top_p": 0.8, "top_k": 20,
