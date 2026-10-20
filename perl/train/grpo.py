@@ -1,7 +1,10 @@
-"""GRPO with TRL on the search tool and decision-3 reward.
+"""GRPO with TRL on the search tool and decision-3 reward, with DAPO dynamic sampling,
+checkpoint/resume and validation with a plateau stop (docs/training-plan.md).
 
-ARMS are the DAPO-component ablation: they differ only in clipping and loss aggregation.
-Everything else (LoRA, G=5, seed prompt, KL beta, sampling, data order) is shared.
+Conditions C and A use the "baseline" arm (manuscript GRPO) on the A100 profile: 8 informative
+questions x G per optimizer step. ARMS are the earlier DAPO-component ablation, which ran 2
+questions per step without dynamic sampling; the other arms differ only in clipping and loss
+aggregation.
 """
 
 import json
@@ -12,6 +15,7 @@ from pathlib import Path
 
 from perl.harness.backends import MODEL_CONTEXT
 from perl.harness.format import load_seed_prompt
+from perl.train.validation import best_record
 
 MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 
@@ -63,25 +67,34 @@ PROFILES = {
     # The model's full 262k context fits vLLM's KV cache only at 0.6 of the GPU, and then training peaked
     # at 78.2 of 80 GB on ordinary rollouts (measured). 0.35 with 64k leaves ~20 GB for long sequences;
     # 64k is ~4x the longest possible episode (6 searches x 8 paragraphs x 200 words), so it never binds.
+    # Training plan: 8 questions x G = 40 rollouts per optimizer step (8 micro-batches of 5), and 16
+    # questions per generation round feeding 2 optimizer steps.
     "a100": {"use_vllm": True, "vllm_mode": "colocate", "vllm_gpu_memory_utilization": 0.35,
              "vllm_max_model_length": 65_536, "per_device_train_batch_size": 5,
-             "gradient_accumulation_steps": 2, "steps_per_generation": 4},
+             "gradient_accumulation_steps": 8, "steps_per_generation": 16},
 }
 
 LORA = {"r": 16, "lora_alpha": 32, "lora_dropout": 0.0, "target_modules": "all-linear", "task_type": "CAUSAL_LM"}
 
 
-def load_dataset(path, n, seed=0):
+def read_jsonl(path):
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f]
+
+
+def with_prompt(rows, system):
+    return [{**r, "prompt": [{"role": "system", "content": system}, {"role": "user", "content": r["question"]}]}
+            for r in rows]
+
+
+def load_dataset(path, n, seed=0, refill=0, system=None):
+    """n training questions, plus `refill` further ones for dynamic sampling (disjoint, fixed order).
+    Same questions in the same order for every arm and condition."""
     from datasets import Dataset
 
-    with open(path, encoding="utf-8") as f:
-        rows = [json.loads(line) for line in f]
-    rows = random.Random(seed).sample(rows, n)  # same questions, same order, for every arm
-    system = load_seed_prompt()
-    return Dataset.from_list([
-        {**r, "prompt": [{"role": "system", "content": system}, {"role": "user", "content": r["question"]}]}
-        for r in rows
-    ])
+    rows = random.Random(seed).sample(read_jsonl(path), n + refill)
+    rows = with_prompt(rows, system or load_seed_prompt())
+    return Dataset.from_list(rows[:n]), rows[n:]
 
 
 class TimeLimit:
@@ -167,11 +180,20 @@ class StepLog:
 
 
 def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, arms=ARMS, stop_at=None,
-          **overrides):
+          val_path=None, cv_seed=0, system_prompt=None, validation_backend=None, val_every=50,
+          max_extra_rounds=3, **overrides):
+    """val_path: the seed's val.jsonl; validation uses its 200 GRPO questions (perl.data.splits).
+    Without it, no validation runs (ablations, smoke tests). system_prompt defaults to the seed prompt
+    (Condition C); Condition A passes GEPA's evolved prompt. validation_backend(trainer) overrides the
+    policy backend used for validation (tests); by default it wraps the trainer's colocated vLLM."""
     from peft import LoraConfig
-    from trl import GRPOConfig, GRPOTrainer
+    from trl import GRPOConfig
 
+    from perl.data.splits import val_pools
+    from perl.harness.backends import VLLMBackend
     from perl.train.env import SearchEnv, make_reward
+    from perl.train.sampling import DynamicSamplingGRPOTrainer
+    from perl.train.validation import Validation
 
     settings = {**SHARED, **arms[arm], **overrides}
     productive_weight = settings.pop("productive_weight", 0.0)
@@ -184,21 +206,43 @@ def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, 
     assert settings["save_steps"] % steps_per_round == 0, "save_steps must be a whole number of rounds"
     Path(out_dir).mkdir(parents=True, exist_ok=True)
     resume = last_complete_checkpoint(out_dir)
+    resumed_step = json.loads((Path(resume) / "trainer_state.json").read_text())["global_step"] if resume else 0
     callbacks = [TimeLimit(minutes), StepLog(Path(out_dir) / "log.jsonl", flush)]
     if flush:
         callbacks.append(CommitOnSave(flush))
     if stop_at:
         callbacks.append(StopAt(stop_at))
+    system = system_prompt or load_seed_prompt()
+    # Enough refill questions for every extra round dynamic sampling may run.
+    dataset, refill_pool = load_dataset(data_path, questions, refill=max_extra_rounds * questions, system=system)
     args = GRPOConfig(output_dir=str(out_dir), max_steps=max_steps, **settings)
-    trainer = GRPOTrainer(
+    trainer = DynamicSamplingGRPOTrainer(
         model=model,
         args=args,
-        train_dataset=load_dataset(data_path, questions),
+        train_dataset=dataset,
         reward_funcs=make_reward(productive_weight),
         environment_factory=SearchEnv,
         peft_config=LoraConfig(**LORA),
         callbacks=callbacks,
+        refill_pool=refill_pool,
+        max_extra_rounds=max_extra_rounds,
     )
+    validation = None
+    if val_path:
+        def policy_backend():
+            if validation_backend:
+                return validation_backend(trainer)
+            trainer.vllm_generation.sync_weights()  # the current policy, LoRA merged
+            trainer._last_loaded_step = trainer.state.global_step
+            return VLLMBackend(llm=trainer.vllm_generation.llm, temperature=0.0)
+
+        def counters():
+            return {k: v for k, v in (trainer.counters or {}).items()
+                    if k in ("rollouts_generated", "questions_used")}
+
+        validation = Validation(out_dir, val_pools(cv_seed, read_jsonl(val_path))[1], system, policy_backend,
+                                counters=counters, resumed_step=resumed_step, flush=flush, every=val_every)
+        trainer.add_callback(validation)
     start = time.time()
     # Same data order after a resume: Trainer skips the batches the checkpoint already trained on.
     trainer.train(resume_from_checkpoint=resume)
@@ -207,6 +251,8 @@ def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, 
     (out / "log_history.json").write_text(json.dumps(trainer.state.log_history, indent=1))
     summary = {"arm": arm, "settings": settings, "productive_weight": productive_weight, "lora": LORA, "model": model, "max_steps": max_steps,
                "steps_done": trainer.state.global_step, "questions": questions, "resumed_from": resume,
-               "train_seconds": round(time.time() - start)}
+               "train_seconds": round(time.time() - start), "sampling": trainer.counters,
+               "best": validation and validation.history and best_record(validation.history),
+               "validation_checks": len(validation.history) if validation else 0}
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     return summary

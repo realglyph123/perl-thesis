@@ -1,9 +1,16 @@
 """Harness evaluation on Modal with vLLM (full-precision Qwen3-4B-Instruct-2507).
 
   modal run --detach experiments/modal_eval/app.py --split val --n 500 --tag deep-val500
+  modal run --detach experiments/modal_eval/app.py --split test --n 0 --tag d-test               # Condition D
+  modal run --detach experiments/modal_eval/app.py --split test --n 0 --tag c-seed0-test \\
+      --adapter /runs/grpo/condition-c/seed0/val/step-150                                        # a trained run
+  modal run experiments/modal_eval/app.py --split val --pool grpo-val --tag check \\
+      --adapter /runs/grpo/smoke/val/step-2                     # should match that check's validation score
 
-Writes predictions.jsonl, traces.jsonl and summary.json to the perl-runs volume under /eval/<tag>/.
-Needs data/processed/seed0/<split>.jsonl and the BM25 index on the perl-data volume.
+--adapter is a LoRA folder on the perl-runs volume (a GRPO run's best val/step-N); it is merged into
+the model first. --prompt is a local file with a system prompt (GEPA's evolved prompt for B and A).
+Writes predictions.jsonl, traces.jsonl and summary.json (with mean scores) to /runs/eval/<tag>/.
+Needs the processed data (seed folders and test.jsonl) and the BM25 index on the perl-data volume.
 """
 
 import modal
@@ -15,7 +22,7 @@ runs = modal.Volume.from_name("perl-runs")
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .pip_install("vllm==0.30.0", "transformers==5.18.0", "bm25s==0.3.11", "PyStemmer==3.1.0")
+    .pip_install("vllm==0.30.0", "transformers==5.18.0", "peft==0.21.2", "bm25s==0.3.11", "PyStemmer==3.1.0")
     .env({"HF_HOME": "/hf", "PERL_INDEX_DIR": "/data/index/bm25", "PERL_DATA_DIR": "/data/processed",
           "TOKENIZERS_PARALLELISM": "false",
           # FlashInfer's sampler compiles a kernel on first use, and the slim image has no nvcc.
@@ -25,19 +32,34 @@ image = (
 )
 
 
+# The full test set (3,898 questions) takes ~45 min on an L4; the merge adds a few minutes.
 @app.function(image=image, volumes={"/data": data, "/hf": hf_cache, "/runs": runs},
-              gpu="L4", cpu=2.0, memory=16384, timeout=30 * 60)
-def evaluate(split: str, n: int, tag: str, batch: int):
+              gpu="L4", cpu=4.0, memory=32768, timeout=3 * 60 * 60)
+def evaluate(split: str, n: int, tag: str, batch: int, pool: str = "", adapter: str = "",
+             system_prompt: str = ""):
     import sys
+    from pathlib import Path
+
     from perl.harness import run
 
     # The full 262k context needs ~38 GB of KV cache; 32k fits the L4 and is twice the longest episode.
-    sys.argv = ["run", "--backend", "vllm", "--split", split, "--n", str(n), "--batch", str(batch),
-                "--max-model-len", "32768", "--out", f"/runs/eval/{tag}"]
+    argv = ["run", "--backend", "vllm", "--split", split, "--n", str(n), "--batch", str(batch),
+            "--max-model-len", "32768", "--out", f"/runs/eval/{tag}"]
+    if pool:
+        argv += ["--pool", pool]
+    if adapter:
+        argv += ["--adapter", adapter]
+    if system_prompt:
+        path = Path("/tmp/system_prompt.txt")
+        path.write_text(system_prompt, encoding="utf-8")
+        argv += ["--system-prompt", str(path)]
+    sys.argv = argv
     run.main()
     runs.commit()
 
 
 @app.local_entrypoint()
-def main(split: str = "val", n: int = 500, tag: str = "deep-val500", batch: int = 100):
-    evaluate.remote(split, n, tag, batch)
+def main(split: str = "val", n: int = 500, tag: str = "deep-val500", batch: int = 100, pool: str = "",
+         adapter: str = "", prompt: str = ""):
+    system_prompt = open(prompt, encoding="utf-8").read().strip() if prompt else ""
+    evaluate.remote(split, n, tag, batch, pool, adapter, system_prompt)
