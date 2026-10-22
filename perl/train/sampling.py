@@ -19,6 +19,14 @@ from trl.trainer.utils import shuffle_sequence_dict, split_tensor_dict
 from perl.reward import informative
 
 STATE_KEY = "DynamicSampling"
+JEV_KEY = "JevStats"  # hybrid-jev spend and fallbacks, kept across restarts like the counters
+
+
+def _jev_reranker():
+    """The process-wide hybrid-jev reranker that SearchEnv uses, or None for other retrievers."""
+    from perl.train.env import get_retriever
+
+    return getattr(get_retriever(), "reranker", None)
 
 
 def take(batch, rows):
@@ -63,11 +71,20 @@ class DynamicSamplingGRPOTrainer(GRPOTrainer):
         saved = self.state.stateful_callbacks.get(STATE_KEY, {})
         self.counters = {"refill_next": 0, "rollouts_generated": 0, "questions_used": 0,
                          "groups_dropped": 0, "filler_groups": 0, **saved}
+        # A restarted process continues the Jev spend (so the cost cap counts the whole run) and stats.
+        reranker = _jev_reranker()
+        if reranker is not None and self.state.stateful_callbacks.get(JEV_KEY):
+            with reranker.lock:
+                reranker.stats.update(self.state.stateful_callbacks[JEV_KEY])
 
     def _save_checkpoint(self, model, trial):
         # Written into trainer_state.json, which Trainer saves last: a complete checkpoint has them.
         if self.counters is not None:
             self.state.stateful_callbacks[STATE_KEY] = dict(self.counters)
+        reranker = _jev_reranker()
+        if reranker is not None:
+            with reranker.lock:
+                self.state.stateful_callbacks[JEV_KEY] = dict(reranker.stats)
         super()._save_checkpoint(model, trial)
 
     def _prepare_inputs(self, generation_batch):
@@ -102,6 +119,11 @@ class DynamicSamplingGRPOTrainer(GRPOTrainer):
                 (kept if informative(advantages[i:i + g]) else dropped).append(group)
             if len(kept) >= need:
                 break
+        # One retrieval tool throughout: stop if any hybrid-jev search of this round fell back to hybrid.
+        from perl.retrieval import check_retriever
+        from perl.train.env import get_retriever
+
+        check_retriever(get_retriever())
         filler = max(0, need - len(kept))
         chosen = kept[:need] + dropped[:filler]
         self.counters["groups_dropped"] += len(dropped)

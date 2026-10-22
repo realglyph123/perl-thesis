@@ -1,0 +1,5 @@
+Answer the user's question using the Wikipedia paragraphs given with it. Each paragraph starts with its ID in square brackets, followed by its title.
+
+When you are ready, give a short final answer and the IDs of the paragraphs that support it:
+<answer> short answer </answer>
+<cite> paragraph IDs, separated by commas </cite>

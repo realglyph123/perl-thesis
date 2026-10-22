@@ -2,7 +2,7 @@ import os
 
 from perl.retrieval.bm25 import Retriever
 
-__all__ = ["Retriever", "load_retriever", "RETRIEVERS"]
+__all__ = ["Retriever", "load_retriever", "RETRIEVERS", "check_retriever", "RetrieverDegraded"]
 
 RETRIEVERS = ("bm25", "dense", "hybrid", "hybrid-jev")
 
@@ -36,3 +36,18 @@ def load_retriever(kind=None):
 
 def retriever_settings(retriever):
     return retriever.settings() if hasattr(retriever, "settings") else {"retriever": "bm25"}
+
+
+class RetrieverDegraded(RuntimeError):
+    """A hybrid-jev search fell back to plain hybrid order (cost cap reached or Jev failing)."""
+
+
+def check_retriever(retriever):
+    """Stop a run whose retrieval tool changed partway: every condition must use one tool throughout.
+
+    hybrid-jev searches that hit the cost cap or a failing Jev endpoint fall back to plain hybrid order
+    and are only counted; this turns that count into an error.
+    """
+    stats = retriever_settings(retriever).get("jev_stats") or {}
+    if stats.get("capped_searches") or stats.get("failed_searches"):
+        raise RetrieverDegraded(f"hybrid-jev searches fell back to plain hybrid order: {stats}")

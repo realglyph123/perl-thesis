@@ -72,7 +72,9 @@ class Encoder:
         return out
 
     def encode_queries(self, queries):
-        return self.encode([query_text(q) for q in queries])
+        # One query per forward pass: in bf16, a padded batch changes each embedding slightly, so the
+        # same query would retrieve differently in training (one at a time) and evaluation (batched).
+        return self.encode([query_text(q) for q in queries], batch=1)
 
     def encode_passages(self, docs, batch=64):
         return self.encode([passage_text(d) for d in docs], batch=batch)
