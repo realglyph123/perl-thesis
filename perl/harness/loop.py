@@ -21,7 +21,7 @@ class Episode:
     seen: set = field(default_factory=set)
     answer: str = ""
     cited: list = field(default_factory=list)
-    finish: str = ""           # "answered" or "turn_limit"
+    finish: str = ""           # "answered", "turn_limit" or "context_full"
 
     @property
     def done(self):
@@ -40,10 +40,16 @@ class Episode:
 
 def run_episodes(questions, backend, retriever, system_prompt, tools,
                  max_searches=MAX_SEARCHES, k=TOP_K):
-    """questions: [{"id", "question"}]. Returns one finished Episode per question, in order."""
-    episodes = [Episode(q["id"], [{"role": "system", "content": system_prompt},
+    """questions: [{"id", "question"}]. Returns one finished Episode per question, in order.
+
+    system_prompt: one prompt for all questions, or a list with one per question (GEPA scores
+    several candidate prompts in one lockstep run).
+    """
+    prompts = [system_prompt] * len(questions) if isinstance(system_prompt, str) else list(system_prompt)
+    assert len(prompts) == len(questions)
+    episodes = [Episode(q["id"], [{"role": "system", "content": prompt},
                                   {"role": "user", "content": q["question"]}])
-                for q in questions]
+                for q, prompt in zip(questions, prompts)]
     # A turn without a tool call ends an episode; past the search limit the model is
     # told to answer, and this cap stops a model that keeps calling the tool anyway.
     max_turns = max_searches + 2
@@ -60,7 +66,8 @@ def run_episodes(questions, backend, retriever, system_prompt, tools,
             calls = parse_tool_calls(reply)
             if not calls:
                 episode.answer, episode.cited = parse_final(reply)
-                episode.finish = "answered"
+                # the backend returns an empty reply only when the conversation fills the model's context
+                episode.finish = "answered" if reply else "context_full"
                 continue
             for query in calls:
                 slot = {"role": "tool", "content": ""}
