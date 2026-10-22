@@ -9,7 +9,9 @@
   modal run --detach experiments/modal_eval/app.py --split test --n 0 --tag oracle-test --oracle  # gold paragraphs
 
 --adapter is a LoRA folder on the perl-runs volume (a GRPO run's best val/step-N); it is merged into
-the model first. --retriever is bm25 (default), dense or hybrid (Qwen3-Embedding-0.6B, experiments/embed).
+the model first. --retriever is hybrid-jev (default: the tool all four conditions use), bm25, dense or hybrid
+(Qwen3-Embedding-0.6B, experiments/embed). --jev-max-cost caps the Jev spend (USD); the run stops if any
+search falls back to plain hybrid.
 --prompt is a local file with a system prompt (GEPA's evolved prompt for B and A).
 Writes predictions.jsonl, traces.jsonl and summary.json (with mean scores) to /runs/eval/<tag>/.
 Needs the processed data (seed folders and test.jsonl) and the BM25 index on the perl-data volume.
@@ -42,7 +44,8 @@ image = (
               gpu="L4", cpu=4.0, memory=32768, timeout=6 * 60 * 60,
               secrets=[modal.Secret.from_name("openrouter-secret")])  # Jev, for --retriever hybrid-jev
 def evaluate(split: str, n: int, tag: str, batch: int, pool: str = "", adapter: str = "",
-             system_prompt: str = "", oracle: bool = False, retriever: str = "bm25"):
+             system_prompt: str = "", oracle: bool = False, retriever: str = "hybrid-jev",
+             jev_max_cost: float = 10.0):
     import os
     import sys
     from pathlib import Path
@@ -50,6 +53,7 @@ def evaluate(split: str, n: int, tag: str, batch: int, pool: str = "", adapter: 
     from perl.harness import run
 
     os.environ["PERL_RETRIEVER"] = retriever
+    os.environ["PERL_JEV_MAX_COST"] = str(jev_max_cost)
 
     # The full 262k context needs ~38 GB of KV cache; 32k fits the L4 and is twice the longest episode.
     argv = ["run", "--backend", "vllm", "--split", split, "--n", str(n), "--batch", str(batch),
@@ -71,6 +75,7 @@ def evaluate(split: str, n: int, tag: str, batch: int, pool: str = "", adapter: 
 
 @app.local_entrypoint()
 def main(split: str = "val", n: int = 500, tag: str = "deep-val500", batch: int = 100, pool: str = "",
-         adapter: str = "", prompt: str = "", oracle: bool = False, retriever: str = "bm25"):
+         adapter: str = "", prompt: str = "", oracle: bool = False, retriever: str = "hybrid-jev",
+         jev_max_cost: float = 10.0):
     system_prompt = open(prompt, encoding="utf-8").read().strip() if prompt else ""
-    evaluate.remote(split, n, tag, batch, pool, adapter, system_prompt, oracle, retriever)
+    evaluate.remote(split, n, tag, batch, pool, adapter, system_prompt, oracle, retriever, jev_max_cost)

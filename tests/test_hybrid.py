@@ -123,7 +123,8 @@ def jev_retriever(parts, transport):
     from perl.retrieval.jev import JevReranker, JevRetriever
 
     bm25, dense, encoder = parts
-    return JevRetriever(HybridRetriever(bm25, dense, encoder), JevReranker("key", transport=transport), depth=5)
+    return JevRetriever(HybridRetriever(bm25, dense, encoder),
+                        JevReranker("key", transport=transport, retry_pause=0), depth=5)
 
 
 def test_jev_reorders_candidates_and_caches_repeats(parts):
@@ -168,3 +169,66 @@ def test_jev_stops_at_cost_cap(parts):
         retriever.search(query, k=2)
     stats = retriever.settings()["jev_stats"]
     assert stats["requests"] == 1 and stats["capped_searches"] == 2 and len(transport.payloads) == 1
+
+
+@pytest.mark.parametrize("error", [
+    lambda: __import__("http.client").client.IncompleteRead(b"partial"),
+    lambda: __import__("http.client").client.BadStatusLine("garbage"),
+])
+def test_jev_http_errors_fall_back_and_are_counted(parts, error):
+    calls = []
+
+    def transport(payload):
+        calls.append(payload)
+        raise error()
+
+    bm25, dense, encoder = parts
+    retriever = jev_retriever(parts, transport)
+    assert retriever.search_batch(["Scanian cake"], k=3) == HybridRetriever(bm25, dense, encoder).search_batch(
+        ["Scanian cake"], k=3)
+    assert len(calls) == 3 and retriever.settings()["jev_stats"]["failed_searches"] == 1
+
+
+def test_jev_unreadable_cost_keeps_the_judgment(parts):
+    def transport(payload):
+        reply = FakeJev()(payload)
+        reply["usage"] = {"cost": None}
+        return reply
+
+    retriever = jev_retriever(parts, transport)
+    hits = retriever.search("magazine Norwegian", k=2)
+    stats = retriever.settings()["jev_stats"]
+    assert hits[0]["doc_id"] == "d4" and stats["requests"] == 1 and stats["cost"] == 0.0
+
+
+def test_check_retriever_stops_on_any_fallback(parts):
+    from perl.retrieval import RetrieverDegraded, check_retriever
+
+    bm25, _, _ = parts
+    check_retriever(bm25)  # BM25 cannot degrade
+    retriever = jev_retriever(parts, FakeJev())
+    retriever.search("Doha", k=2)
+    check_retriever(retriever)
+    failing = jev_retriever(parts, FakeJev(fail=True))
+    failing.search("Doha", k=2)
+    with pytest.raises(RetrieverDegraded):
+        check_retriever(failing)
+
+
+def test_queries_are_encoded_one_at_a_time():
+    from perl.retrieval.dense import Encoder
+
+    seen = []
+    encoder = Encoder.__new__(Encoder)
+    encoder.encode = lambda texts, batch=64: seen.append(batch) or np.zeros((len(texts), 4), np.float32)
+    encoder.encode_queries(["a", "b c"])
+    assert seen == [1]
+
+
+def test_jev_is_not_retried_after_a_failed_search(parts):
+    transport = FakeJev(fail=True)
+    retriever = jev_retriever(parts, transport)
+    retriever.search("Doha", k=2)
+    retriever.search("Scania", k=2)
+    assert len(transport.payloads) == 3  # three attempts for the first search, none for the second
+    assert retriever.settings()["jev_stats"]["failed_searches"] == 2

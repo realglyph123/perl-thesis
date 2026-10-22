@@ -53,8 +53,10 @@ VLLM_MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 def merge_adapter(adapter, out_dir, base=VLLM_MODEL):
     """Fold a trained LoRA adapter into the bf16 base model and save it to out_dir for vLLM.
 
-    This is what TRL does when it syncs the policy into vLLM during training, so evaluation scores
-    the same weights validation saw. Runs on the CPU, before vLLM takes the GPU.
+    The adapter is merged into a freshly loaded base. During training TRL instead merges and unmerges
+    the adapter in place in bf16 at every sync into vLLM, which leaves rounding drift in the training
+    model's base weights, so the merged model scored here can differ from the one validation saw by
+    about one bf16 ulp in a few percent of weights. Runs on the CPU, before vLLM takes the GPU.
     """
     import gc
 
@@ -93,7 +95,8 @@ class VLLMBackend:
                        if temperature > 0 else SamplingParams(temperature=0.0))
         self.settings = {"backend": "vllm", "model": model, "temperature": temperature,
                          "top_p": top_p, "top_k": top_k, "max_model_len": max_model_len,
-                         "max_reply_tokens": MAX_REPLY_TOKENS}
+                         "max_reply_tokens": MAX_REPLY_TOKENS,
+                         "capped_replies": 0}  # replies cut by the token limit (vLLM finish_reason "length")
 
     def chat(self, conversations, tools):
         prompts = [self.tokenizer.apply_chat_template(messages, tools=tools, add_generation_prompt=True,
@@ -110,4 +113,5 @@ class VLLMBackend:
         replies = [""] * len(prompts)
         for i, o in zip(fits, outputs):
             replies[i] = o.outputs[0].text
+            self.settings["capped_replies"] += getattr(o.outputs[0], "finish_reason", None) == "length"
         return replies

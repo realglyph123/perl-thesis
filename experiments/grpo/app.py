@@ -9,6 +9,9 @@ evolved prompt), on one A100 per run (docs/training-plan.md).
 perl-runs volume: log.jsonl (every step), checkpoint-N/ (latest, every 10 steps), validation.json
 and val/step-N/ (adapters validated every 50 steps; the best one is the reported model), summary.json.
 A preempted container restarts the function, which resumes from the latest checkpoint.
+Retrieval defaults to hybrid-jev, the tool all four conditions use, with a $10 Jev cost cap that
+counts the whole run across restarts; the run stops if any search falls back to plain hybrid.
+A finished tag, or one started with other settings, is refused: use a new --tag.
 """
 
 import modal
@@ -37,8 +40,8 @@ image = (
               cpu=4.0, memory=32768, timeout=24 * 60 * 60, single_use_containers=True,
               secrets=[modal.Secret.from_name("openrouter-secret")])  # Jev, for --retriever hybrid-jev
 def train_condition(tag: str, seed: int, max_steps: int, system_prompt: str | None = None,
-                    val_every: int = 50, minutes: float = 22 * 60, retriever: str = "bm25",
-                    jev_max_cost: float = 3.0):
+                    val_every: int = 50, minutes: float = 22 * 60, retriever: str = "hybrid-jev",
+                    jev_max_cost: float = 10.0):
     import json
     import os
     from pathlib import Path
@@ -64,14 +67,14 @@ def train_condition(tag: str, seed: int, max_steps: int, system_prompt: str | No
 
 
 @app.local_entrypoint()
-def smoke(tag: str = "smoke", retriever: str = "bm25"):
+def smoke(tag: str = "smoke", retriever: str = "hybrid-jev"):
     """2 optimizer steps (one generation round with dynamic sampling) and validation at steps 0 and 2."""
     print(train_condition.remote(tag, 0, 2, val_every=2, minutes=30, retriever=retriever))
 
 
 @app.local_entrypoint()
 def condition(name: str, seed: int = 0, max_steps: int = 200, prompt: str = "", tag: str = "",
-              retriever: str = "bm25", jev_max_cost: float = 3.0):
+              retriever: str = "hybrid-jev", jev_max_cost: float = 10.0):
     """name: c (seed prompt) or a (PERL Stage 2: --prompt is the file with GEPA's evolved prompt)."""
     assert name in ("c", "a")
     assert (name == "a") == bool(prompt), "Condition A needs --prompt; Condition C uses the seed prompt"

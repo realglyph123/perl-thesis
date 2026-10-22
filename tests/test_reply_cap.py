@@ -41,7 +41,8 @@ class FakeLLM:
 
     def generate(self, prompts, params, use_tqdm):
         self.calls.append([(p, sp.max_tokens) for p, sp in zip(prompts, params)])
-        return [types.SimpleNamespace(outputs=[types.SimpleNamespace(text=f"reply to {p[:5]}")]) for p in prompts]
+        return [types.SimpleNamespace(outputs=[types.SimpleNamespace(
+            text=f"reply to {p[:5]}", finish_reason="length" if p.startswith("b") else "stop")]) for p in prompts]
 
 
 @pytest.fixture
@@ -59,4 +60,5 @@ def test_vllm_backend_caps_each_reply_and_skips_full_conversations(fake_vllm):
     assert llm.calls == [[(short, 8_192), (near_full, 1_000)]]
     assert replies[2] == ""  # no room for another turn: the episode ends unanswered
     assert backend.settings["max_reply_tokens"] == 8_192
+    assert backend.settings["capped_replies"] == 1  # the near-full conversation hit its limit
     assert backend.params.max_tokens == 16  # the shared params object is never mutated

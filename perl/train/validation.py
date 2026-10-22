@@ -43,7 +43,8 @@ def validate(backend, questions, retriever, system_prompt, tools):
     scores = [score(e.prediction(), q) for e, q in zip(episodes, questions)]
     return {"joint_f1": mean(s["joint_f1"] for s in scores), "joint_em": mean(s["joint_em"] for s in scores),
             "ans_f1": mean(s["ans_f1"] for s in scores), "searches": mean(e.searches for e in episodes),
-            "answered": sum(e.finish == "answered" for e in episodes), "rollouts": len(episodes)}
+            "answered": sum(e.finish == "answered" for e in episodes), "rollouts": len(episodes),
+            "capped_replies": getattr(backend, "settings", {}).get("capped_replies")}
 
 
 class Validation:
@@ -55,6 +56,7 @@ class Validation:
         from transformers import TrainerCallback
 
         from perl.harness.format import load_search_tool
+        from perl.retrieval import check_retriever
         from perl.train.env import get_retriever
 
         out = Path(out_dir)
@@ -73,6 +75,7 @@ class Validation:
                 if any(r["step"] == state.global_step for r in self.history):
                     return
                 result = validate(backend(), questions, get_retriever(), system_prompt, [load_search_tool()])
+                check_retriever(get_retriever())  # no check made with a degraded retrieval tool
                 record = {"step": state.global_step, **result, **counters()}
                 model.save_pretrained(out / "val" / f"step-{state.global_step}")
                 self.history.append(record)

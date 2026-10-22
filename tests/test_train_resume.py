@@ -192,3 +192,41 @@ def test_concat_repads_prompts_left_and_completions_right():
     assert out["old_per_token_logps"].tolist() == [[-1.0, 0.0, 0.0], [-2.0, -3.0, -4.0]]
     assert out["advantages"].tolist() == [0.5, -0.5]
     assert out["num_items_in_batch"].item() == 4
+
+
+def test_partial_checkpoints_are_ignored_and_removed(tmp_path):
+    for step, complete in [(10, True), (20, False)]:
+        d = tmp_path / f"checkpoint-{step}"
+        d.mkdir()
+        if complete:
+            (d / "trainer_state.json").write_text("{}")
+    assert grpo.last_complete_checkpoint(tmp_path).endswith("checkpoint-10")
+    assert not (tmp_path / "checkpoint-20").exists()
+    assert grpo.last_complete_checkpoint(tmp_path / "checkpoint-10") is None
+
+
+def test_a_run_resumes_only_with_the_settings_it_started_with(tmp_path):
+    config = {"retriever": "hybrid-jev", "max_steps": 200, "system_prompt_sha1": "abc"}
+    grpo.check_run_config(tmp_path, config)
+    grpo.check_run_config(tmp_path, dict(config))  # same run: resumes
+    with pytest.raises(ValueError, match="retriever"):
+        grpo.check_run_config(tmp_path, {**config, "retriever": "bm25"})
+    with pytest.raises(ValueError, match="max_steps"):
+        grpo.check_run_config(tmp_path, {**config, "max_steps": 300})
+
+
+def test_a_finished_or_plateaued_run_is_not_continued(tiny_model, recorded, tmp_path):
+    _, data = recorded
+    val = write_jsonl(tmp_path / "val.jsonl", rows("v", 600))
+    out = tmp_path / "out"
+    # Checks every 2 steps land on checkpoints (as every 50 does on every 10 in real runs): the plateau
+    # stop at step 6 of 8 is saved, so a relaunch would resume past it.
+    kwargs = dict(val_path=val, val_every=2, validation_backend=lambda trainer: AnswerBackend())
+    train = lambda: grpo.train("baseline", data, out, max_steps=8, minutes=10, model=tiny_model, **SMALL, **kwargs)
+    assert train()["steps_done"] == 6
+    with pytest.raises(RuntimeError, match="plateau"):
+        train()
+    done = tmp_path / "done"
+    run(tiny_model, data, done)
+    with pytest.raises(RuntimeError, match="finished"):
+        run(tiny_model, data, done)

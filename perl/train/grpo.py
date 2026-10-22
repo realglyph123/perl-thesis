@@ -7,14 +7,16 @@ questions per step without dynamic sampling; the other arms differ only in clipp
 aggregation.
 """
 
+import hashlib
 import json
+import os
 import random
 import shutil
 import time
 from pathlib import Path
 
 from perl.harness.format import load_seed_prompt
-from perl.train.validation import best_record
+from perl.train.validation import best_record, plateaued
 
 MODEL = "Qwen/Qwen3-4B-Instruct-2507"
 
@@ -158,6 +160,25 @@ def last_complete_checkpoint(out_dir):
     return str(max(complete)[1]) if complete else None
 
 
+def check_run_config(out_dir, config):
+    """Refuse to continue a run in out_dir that was started with different settings.
+
+    Resuming silently mixes runs: a different retriever, prompt or step count would continue the old
+    checkpoint and validation history (and max_steps changes which questions are sampled). The first
+    start records `config` in run_config.json; later starts must match it. A new run needs a new tag.
+    """
+    path = Path(out_dir) / "run_config.json"
+    config = json.loads(json.dumps(config))
+    if path.exists():
+        saved = json.loads(path.read_text())
+        changed = sorted(k for k in set(saved) | set(config) if saved.get(k) != config.get(k))
+        if changed:
+            raise ValueError(f"{out_dir} holds a run started with different settings ({', '.join(changed)}); "
+                             "use a new tag")
+    else:
+        path.write_text(json.dumps(config, indent=2))
+
+
 class StepLog:
     """Appends every logged step to log.jsonl as it happens and calls `flush` every few steps,
     so a run that is cut short still keeps its metrics."""
@@ -206,14 +227,23 @@ def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, 
     # Checkpoints fall between generation rounds, so a resumed run regenerates from a fresh round.
     assert settings["save_steps"] % steps_per_round == 0, "save_steps must be a whole number of rounds"
     Path(out_dir).mkdir(parents=True, exist_ok=True)
+    system = system_prompt or load_seed_prompt()
+    # What makes two starts the same run (the time limit and the Jev cost cap may change on a restart).
+    check_run_config(out_dir, {
+        "arm": arm, "data_path": str(data_path), "max_steps": max_steps, "model": model, "settings": settings,
+        "productive_weight": productive_weight, "max_extra_rounds": max_extra_rounds,
+        "system_prompt_sha1": hashlib.sha1(system.encode("utf-8")).hexdigest(),
+        "retriever": os.environ.get("PERL_RETRIEVER", "bm25"),
+        "val_path": str(val_path) if val_path else None, "cv_seed": cv_seed, "val_every": val_every})
     resume = last_complete_checkpoint(out_dir)
     resumed_step = json.loads((Path(resume) / "trainer_state.json").read_text())["global_step"] if resume else 0
+    if resumed_step >= max_steps:
+        raise RuntimeError(f"{out_dir} already finished at step {resumed_step}; use a new tag")
     callbacks = [TimeLimit(minutes), StepLog(Path(out_dir) / "log.jsonl", flush)]
     if flush:
         callbacks.append(CommitOnSave(flush))
     if stop_at:
         callbacks.append(StopAt(stop_at))
-    system = system_prompt or load_seed_prompt()
     # Enough refill questions for every extra round dynamic sampling may run.
     dataset, refill_pool = load_dataset(data_path, questions, refill=max_extra_rounds * questions, system=system)
     args = GRPOConfig(output_dir=str(out_dir), max_steps=max_steps, **settings)
@@ -244,6 +274,8 @@ def train(arm, data_path, out_dir, max_steps, minutes, model=MODEL, flush=None, 
         validation = Validation(out_dir, val_pools(cv_seed, read_jsonl(val_path))[1], system, policy_backend,
                                 counters=counters, resumed_step=resumed_step, flush=flush, every=val_every)
         trainer.add_callback(validation)
+        if plateaued(validation.history):  # a finished run, relaunched: the plateau stop still holds
+            raise RuntimeError(f"{out_dir} already stopped on a validation plateau; use a new tag")
     start = time.time()
     # Same data order after a resume: Trainer skips the batches the checkpoint already trained on.
     trainer.train(resume_from_checkpoint=resume)

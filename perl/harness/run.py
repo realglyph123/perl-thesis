@@ -9,6 +9,7 @@ Writes to --out:
 """
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -90,7 +91,7 @@ def main():
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    from perl.retrieval import load_retriever, retriever_settings
+    from perl.retrieval import check_retriever, load_retriever, retriever_settings
 
     questions = load_questions(args.split, args.seed, args.n, pool=args.pool)
     if args.adapter:
@@ -132,12 +133,15 @@ def main():
             episodes += run_oracle(batch, backend, docs_by_id, system_prompt)
         else:
             episodes += run_episodes(batch, backend, retriever, system_prompt, tools)
+        check_retriever(retriever)  # stop rather than score the rest with plain hybrid order
         print(f"{len(episodes)}/{len(questions)} questions, {time.time() - start:.0f}s", flush=True)
 
     write_jsonl(out / "predictions.jsonl", [e.prediction() for e in episodes])
     write_jsonl(out / "traces.jsonl", [e.trace() for e in episodes])
     summary = {"split": args.split, "seed": args.seed, "pool": args.pool, "adapter": args.adapter,
                "oracle": args.oracle, "system_prompt": args.system_prompt or ("oracle" if args.oracle else "seed"),
+               "system_prompt_text": system_prompt,
+               "system_prompt_sha1": hashlib.sha1(system_prompt.encode("utf-8")).hexdigest(),
                "max_searches": 0 if args.oracle else MAX_SEARCHES, "retrieval_k": TOP_K,
                "retrieval": retriever_settings(retriever),
                "generation": backend.settings, "seconds": round(time.time() - start),
