@@ -35,9 +35,12 @@ image = (
 
 
 # One input per container, so a restart never inherits another run's GPU memory. 24 h is Modal's
-# maximum; the training time limit below stops cleanly before it.
+# maximum; the training time limit below stops cleanly before it. A failed attempt (C once died with an
+# unexplained TimeoutError at step 123) is retried, and the retry resumes from the latest checkpoint;
+# a finished or plateaued run refuses to continue, so retries cannot extend it.
 @app.function(image=image, volumes={"/data": data, "/hf": hf_cache, "/runs": runs}, gpu="A100-80GB",
               cpu=4.0, memory=32768, timeout=24 * 60 * 60, single_use_containers=True,
+              retries=modal.Retries(max_retries=3, initial_delay=30.0, backoff_coefficient=1.0),
               secrets=[modal.Secret.from_name("openrouter-secret")])  # Jev, for --retriever hybrid-jev
 def train_condition(tag: str, seed: int, max_steps: int, system_prompt: str | None = None,
                     val_every: int = 50, minutes: float = 22 * 60, retriever: str = "hybrid-jev",
