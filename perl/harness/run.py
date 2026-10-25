@@ -84,6 +84,10 @@ def main():
                         help="vllm only: context length, if the model's full 262,144 does not fit the GPU")
     parser.add_argument("--adapter", default=None,
                         help="vllm only: a trained LoRA adapter folder (e.g. a GRPO run's val/step-N), merged into the model")
+    parser.add_argument("--no-thinking", action="store_true",
+                        help="vllm only: enable_thinking=False in the chat template (Qwen3.5, as trained on Tinker)")
+    parser.add_argument("--text-only", action="store_true",
+                        help="vllm only: skip the vision inputs of a vision-language model (Qwen3.5)")
     parser.add_argument("--system-prompt", default=None,
                         help="file with the system prompt (default: the seed prompt), e.g. GEPA's evolved prompt")
     parser.add_argument("--oracle", action="store_true",
@@ -108,6 +112,10 @@ def main():
     options = {"model": args.model} if args.model else {}
     if args.backend == "vllm" and args.max_model_len:
         options["max_model_len"] = args.max_model_len
+    if args.no_thinking:
+        options["chat_template_kwargs"] = {"enable_thinking": False}
+    if args.text_only:
+        options["text_only"] = True
     backend = Backend(**options, temperature=args.temperature)
     retriever = load_retriever()
     if args.system_prompt:

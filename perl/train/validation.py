@@ -34,13 +34,16 @@ def best_record(history):
     return max(history, key=lambda r: (r["joint_f1"], -r["step"])) if history else None
 
 
-def validate(backend, questions, retriever, system_prompt, tools):
-    """Mean scores of one greedy pass over `questions`."""
+def validate(backend, questions, retriever, system_prompt, tools, trace_path=None):
+    """Mean scores of one greedy pass over `questions`; with `trace_path`, each episode's trace and scores."""
     from perl.eval import score
     from perl.harness.loop import run_episodes
 
     episodes = run_episodes(questions, backend, retriever, system_prompt, tools)
     scores = [score(e.prediction(), q) for e, q in zip(episodes, questions)]
+    if trace_path:
+        Path(trace_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(trace_path).write_text("".join(json.dumps({**e.trace(), **s}) + "\n" for e, s in zip(episodes, scores)))
     return {"joint_f1": mean(s["joint_f1"] for s in scores), "joint_em": mean(s["joint_em"] for s in scores),
             "ans_f1": mean(s["ans_f1"] for s in scores), "searches": mean(e.searches for e in episodes),
             "answered": sum(e.finish == "answered" for e in episodes), "rollouts": len(episodes),

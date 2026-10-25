@@ -78,14 +78,19 @@ class VLLMBackend:
     largest length that does (32k on an L4: still twice the ~15k-token longest possible episode).
 
     `llm` wraps an existing engine instead of starting one (GRPO validation uses the trainer's).
+    `chat_template_kwargs` go to the chat template ({"enable_thinking": False} for Qwen3.5, as in its
+    Tinker training); `text_only` skips the vision inputs of a vision-language checkpoint such as Qwen3.5.
     """
 
     def __init__(self, model=VLLM_MODEL, temperature=0.0, top_p=0.8, top_k=20,
-                 max_model_len=MODEL_CONTEXT, gpu_memory_utilization=0.85, llm=None):
+                 max_model_len=MODEL_CONTEXT, gpu_memory_utilization=0.85, llm=None, chat_template_kwargs=None,
+                 text_only=False):
         from vllm import LLM, SamplingParams
 
         if llm is None:
-            llm = LLM(model=model, max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization)
+            extra = {"limit_mm_per_prompt": {"image": 0, "video": 0}} if text_only else {}
+            llm = LLM(model=model, max_model_len=max_model_len, gpu_memory_utilization=gpu_memory_utilization,
+                      **extra)
         self.llm = llm
         self.tokenizer = self.llm.get_tokenizer()
         self.max_model_len = max_model_len = self.llm.llm_engine.model_config.max_model_len
@@ -93,14 +98,16 @@ class VLLMBackend:
         # max_tokens is set per prompt in chat() (reply_budget).
         self.params = (SamplingParams(temperature=temperature, top_p=top_p, top_k=top_k)
                        if temperature > 0 else SamplingParams(temperature=0.0))
+        self.chat_template_kwargs = chat_template_kwargs or {}
         self.settings = {"backend": "vllm", "model": model, "temperature": temperature,
+                         "chat_template_kwargs": self.chat_template_kwargs,
                          "top_p": top_p, "top_k": top_k, "max_model_len": max_model_len,
                          "max_reply_tokens": MAX_REPLY_TOKENS,
                          "capped_replies": 0}  # replies cut by the token limit (vLLM finish_reason "length")
 
     def chat(self, conversations, tools):
         prompts = [self.tokenizer.apply_chat_template(messages, tools=tools, add_generation_prompt=True,
-                                                      tokenize=False)
+                                                      tokenize=False, **self.chat_template_kwargs)
                    for messages in conversations]
         # A conversation that already fills the context cannot take another turn (vLLM would reject the
         # whole batch); it gets an empty reply, which ends the episode unanswered.

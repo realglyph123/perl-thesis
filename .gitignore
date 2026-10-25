@@ -13,3 +13,4 @@ __pycache__/
 
 # Run outputs (predictions, traces, summaries)
 runs/
+.venv-tinker/

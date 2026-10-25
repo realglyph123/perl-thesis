@@ -15,6 +15,10 @@ INVALID_CALL = "Error: invalid search call."
 LIMIT_REACHED = "Search limit reached. Give your final answer now."
 
 TOOL_CALL = re.compile(r"<tool_call>(.*?)(?:</tool_call>|$)", re.DOTALL)
+# Qwen3.5's native tool-call format, as its chat template and the tinker-cookbook qwen3_5 renderer
+# write it: <tool_call>\n<function=search>\n<parameter=query>\n...\n</parameter>\n</function>\n</tool_call>
+XML_CALL = re.compile(r"^\s*<function=([^>\n]+)>\s*(.*?)\s*</function>\s*$", re.DOTALL)
+XML_PARAM = re.compile(r"<parameter=([^>\n]+)>\s*(.*?)\s*</parameter>", re.DOTALL)
 ANSWER = re.compile(r"<answer>(.*?)</answer>", re.DOTALL)
 CITE = re.compile(r"<cite>(.*?)</cite>", re.DOTALL)
 
@@ -46,13 +50,35 @@ def render_results(hits, seen):
     return "\n\n".join(blocks)
 
 
+def _parse_xml_call(body):
+    """(name, arguments) of a Qwen3.5 XML tool call, or None if malformed (the renderer's rules)."""
+    match = XML_CALL.match(body)
+    if not match:
+        return None
+    args, pos = {}, 0
+    for param in XML_PARAM.finditer(match.group(2)):
+        if match.group(2)[pos:param.start()].strip():
+            return None
+        args[param.group(1).strip()] = param.group(2).strip("\n")
+        pos = param.end()
+    if match.group(2)[pos:].strip():
+        return None
+    return match.group(1).strip(), args
+
+
 def parse_tool_calls(text):
     """One entry per <tool_call> in an assistant turn: the search query, or None if invalid.
 
-    An unterminated <tool_call> (generation cut off) counts as an invalid call.
+    Reads Qwen3's JSON calls and Qwen3.5's XML calls. An unterminated <tool_call> (generation cut
+    off) counts as an invalid call.
     """
     queries = []
     for body in TOOL_CALL.findall(text):
+        if "<function=" in body:
+            call = _parse_xml_call(body)
+            query = call[1].get("query") if call and call[0] == "search" else None
+            queries.append(query.strip() if isinstance(query, str) and query.strip() else None)
+            continue
         try:
             call = json.loads(body)
             args = call["arguments"]

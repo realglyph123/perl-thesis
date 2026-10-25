@@ -165,3 +165,22 @@ def test_seed_prompt_and_tool_match_design_decisions():
     assert "up to 6 times" in prompt and "<answer>" in prompt and "<cite>" in prompt
     tool = load_search_tool()["function"]
     assert tool["name"] == "search" and tool["parameters"]["required"] == ["query"]
+
+
+def xml_call(query, name="search"):
+    """A Qwen3.5 tool call, as its chat template writes one."""
+    return (f"<tool_call>\n<function={name}>\n<parameter=query>\n{query}\n</parameter>\n"
+            f"</function>\n</tool_call>")
+
+
+def test_qwen3_5_xml_tool_calls():
+    assert parse_tool_calls("Let me look.\n\n" + xml_call("Eiffel Tower height")) == ["Eiffel Tower height"]
+    assert parse_tool_calls(xml_call("a") + "\n" + xml_call("b")) == ["a", "b"]
+    assert parse_tool_calls(xml_call("1984")) == ["1984"]  # stays a string, unlike a JSON-decoded value
+    assert parse_tool_calls(xml_call("x", name="lookup")) == [None]
+    assert parse_tool_calls(xml_call("  ")) == [None]
+    assert parse_tool_calls("<tool_call>\n<function=search>\n<parameter=query>\ncut off") == [None]
+    assert parse_tool_calls("<tool_call>\n<function=search>\nstray <parameter=query>\nq\n</parameter>\n"
+                            "</function>\n</tool_call>") == [None]
+    # Qwen3's JSON calls are read as before
+    assert parse_tool_calls('<tool_call>\n{"name": "search", "arguments": {"query": "q"}}\n</tool_call>') == ["q"]

@@ -31,7 +31,9 @@ PROVIDERS = {"openrouter": ("https://openrouter.ai/api/alpha/decisions", "typesa
 RERANK_DEPTH = 20
 MAX_PARAGRAPH_CHARS = 1500  # ~200 words, about what the model sees in a tool response
 WORKERS = 16
-ATTEMPTS = 3
+# Waits 1, 2, 4, 8 and 16 s between attempts (~30 s): a brief network or OpenRouter outage must not
+# become a fallback, which stops the run (check_retriever).
+ATTEMPTS = 6
 # Requests take ~0.4-0.7 s; a short timeout keeps a hanging endpoint from stalling training, where
 # searches run one at a time.
 TIMEOUT = 30
@@ -89,7 +91,7 @@ class JevReranker:
         payload = self.payload(query, docs)
         for attempt in range(ATTEMPTS):
             if attempt:
-                time.sleep(attempt * self.retry_pause)
+                time.sleep(2 ** (attempt - 1) * self.retry_pause)
             start = time.time()
             try:
                 data = self.transport(payload)

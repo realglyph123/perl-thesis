@@ -186,7 +186,8 @@ def test_jev_http_errors_fall_back_and_are_counted(parts, error):
     retriever = jev_retriever(parts, transport)
     assert retriever.search_batch(["Scanian cake"], k=3) == HybridRetriever(bm25, dense, encoder).search_batch(
         ["Scanian cake"], k=3)
-    assert len(calls) == 3 and retriever.settings()["jev_stats"]["failed_searches"] == 1
+    from perl.retrieval.jev import ATTEMPTS
+    assert len(calls) == ATTEMPTS and retriever.settings()["jev_stats"]["failed_searches"] == 1
 
 
 def test_jev_unreadable_cost_keeps_the_judgment(parts):
@@ -230,5 +231,26 @@ def test_jev_is_not_retried_after_a_failed_search(parts):
     retriever = jev_retriever(parts, transport)
     retriever.search("Doha", k=2)
     retriever.search("Scania", k=2)
-    assert len(transport.payloads) == 3  # three attempts for the first search, none for the second
+    from perl.retrieval.jev import ATTEMPTS
+    assert len(transport.payloads) == ATTEMPTS  # every attempt for the first search, none for the second
     assert retriever.settings()["jev_stats"]["failed_searches"] == 2
+
+
+def test_jev_retries_a_brief_outage(parts):
+    """Five failures in a row are retried; the search is still reranked."""
+    from perl.retrieval.jev import ATTEMPTS
+
+    class Flaky(FakeJev):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def __call__(self, payload):
+            self.calls += 1
+            if self.calls < ATTEMPTS:
+                raise TimeoutError
+            return super().__call__(payload)
+
+    retriever = jev_retriever(parts, Flaky())
+    assert retriever.search("magazine Norwegian", k=2)[0]["doc_id"] == "d4"
+    assert retriever.settings()["jev_stats"]["failed_searches"] == 0
