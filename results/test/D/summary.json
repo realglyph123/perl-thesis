@@ -1,0 +1,69 @@
+{
+  "split": "test",
+  "seed": 0,
+  "pool": null,
+  "adapter": null,
+  "oracle": false,
+  "system_prompt": "seed",
+  "system_prompt_text": "You are a deep research agent. Research the user's question with the search tool, which searches a collection of Wikipedia paragraphs. Work iteratively: search, read the results, then search again for whatever you still need, until you have found evidence for every part of the answer. You can search up to 6 times. Each result starts with the paragraph's ID in square brackets, followed by its title.\n\nWhen you are ready, give a short final answer and the IDs of the paragraphs that support it:\n<answer> short answer </answer>\n<cite> paragraph IDs, separated by commas </cite>",
+  "system_prompt_sha1": "6d92050454a3a6781ff623bae54071ceff1c0961",
+  "max_searches": 6,
+  "retrieval_k": 8,
+  "retrieval": {
+    "retriever": "hybrid-jev",
+    "embedding_model": "Qwen/Qwen3-Embedding-0.6B",
+    "depth": 50,
+    "rrf_k": 60,
+    "jev_provider": "openrouter",
+    "jev_model": "typesafe/jev-1.13",
+    "rerank_depth": 20,
+    "jev_stats": {
+      "requests": 19281,
+      "failed_searches": 0,
+      "capped_searches": 0,
+      "judgments": 437760,
+      "cached_judgments": 52140,
+      "cost": 4.027055172000018,
+      "request_seconds": 7529.667221546173
+    }
+  },
+  "generation": {
+    "backend": "vllm",
+    "model": "Qwen/Qwen3.5-4B",
+    "temperature": 0.0,
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    },
+    "top_p": 0.8,
+    "top_k": 20,
+    "max_model_len": 32768,
+    "max_reply_tokens": 8192,
+    "capped_replies": 9
+  },
+  "seconds": 2660,
+  "scores": {
+    "ans_em": 0.05515649050795279,
+    "ans_f1": 0.07515751496194883,
+    "sp_em": 0.050538737814263726,
+    "sp_f1": 0.08801846918829978,
+    "joint_em": 0.027706516162134428,
+    "joint_f1": 0.05781341986777004
+  },
+  "questions": 3898,
+  "finish": {
+    "turn_limit": 3373,
+    "answered": 525
+  },
+  "with_answer": 508,
+  "mean_searches": 5.641611082606465,
+  "searches_used": {
+    "1": 87,
+    "2": 144,
+    "3": 71,
+    "4": 61,
+    "5": 51,
+    "6": 3484
+  },
+  "cited_ids": 1511,
+  "unretrieved_cited_rate": 0.00727994705493051
+}

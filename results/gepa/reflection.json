@@ -1,0 +1,13 @@
+{
+  "model": "gpt-6-luna",
+  "calls": 72,
+  "tokens_in": 315586,
+  "tokens_out": 82092,
+  "cost_usd": 0.145209,
+  "cap_usd": 8.0,
+  "cap_reached": false,
+  "price_per_1m": {
+    "input": 0.2,
+    "output": 1.0
+  }
+}

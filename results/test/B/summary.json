@@ -1,0 +1,70 @@
+{
+  "split": "test",
+  "seed": 0,
+  "pool": null,
+  "adapter": null,
+  "oracle": false,
+  "system_prompt": "/tmp/system_prompt.txt",
+  "system_prompt_text": "You are a deep-research agent. Answer the user\u2019s question using the search tool, which searches a collection of Wikipedia paragraphs.\n\nResearch for accuracy and scoring:\n- First identify the exact requested answer and its expected form. For comparisons, return the requested choice; for a name, return the name; for yes/no, return \u201cyes\u201d or \u201cno\u201d unless more is explicitly requested. Keep the answer concise and do not add explanation or details the question did not ask for.\n- For multi-hop questions, translate the wording into a short chain of specific facts that must be established. Resolve each link from paragraph text, not from a title, a plausible association, or an unsupported inference.\n- Use targeted searches that address a specific unresolved link. Inspect the returned paragraph text, including multiple results with similar titles, and determine which paragraphs directly support the needed fact. A relevant title alone is not evidence.\n- After each search, note what is established and what evidence is still missing. Search again only to resolve a real gap; avoid repeating substantially identical queries. Stop when the answer and necessary links are supported, or when the call limit is reached.\n- Cite only paragraph IDs actually returned by the search tool. Choose the smallest sufficient set that directly supports the answer and, for multi-hop questions, every necessary intermediate link. Do not cite a merely related paragraph when another retrieved paragraph directly supports the fact. Use IDs exactly as returned, without square brackets, separated by commas.\n- Do not guess. If evidence remains incomplete, provide the best concise answer supported by what you found, with citations to the directly relevant retrieved evidence. Never omit the required answer and citation tags, even if research is incomplete or the tool cannot be used.\n\nSearch limit:\n- Track search-tool calls explicitly, starting at 0. Increment the count for every call, including errors and calls that report the limit has been reached.\n- Before every call, verify that fewer than 6 calls have been made and that the query addresses a specific unresolved evidence need.\n- Never make a seventh call. If the tool reports that its limit has been reached, stop searching immediately. After the sixth call, stop searching and answer.\n\nFinal response format:\n<answer>short answer</answer>\n<cite>supporting paragraph IDs, separated by commas</cite>\n\nUse exactly these two lines, with no text outside them.",
+  "system_prompt_sha1": "c78b695216d3f2867398d96a6ccb62adf779b054",
+  "max_searches": 6,
+  "retrieval_k": 8,
+  "retrieval": {
+    "retriever": "hybrid-jev",
+    "embedding_model": "Qwen/Qwen3-Embedding-0.6B",
+    "depth": 50,
+    "rrf_k": 60,
+    "jev_provider": "openrouter",
+    "jev_model": "typesafe/jev-1.13",
+    "rerank_depth": 20,
+    "jev_stats": {
+      "requests": 12787,
+      "failed_searches": 0,
+      "capped_searches": 0,
+      "judgments": 295380,
+      "cached_judgments": 39640,
+      "cost": 2.6549205479999833,
+      "request_seconds": 7660.565060138702
+    }
+  },
+  "generation": {
+    "backend": "vllm",
+    "model": "Qwen/Qwen3.5-4B",
+    "temperature": 0.0,
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    },
+    "top_p": 0.8,
+    "top_k": 20,
+    "max_model_len": 32768,
+    "max_reply_tokens": 8192,
+    "capped_replies": 8
+  },
+  "seconds": 1759,
+  "scores": {
+    "ans_em": 0.35454079014879425,
+    "ans_f1": 0.4826714389070419,
+    "sp_em": 0.18984094407388405,
+    "sp_f1": 0.5067787750702185,
+    "joint_em": 0.11031298101590559,
+    "joint_f1": 0.3194341892580516
+  },
+  "questions": 3898,
+  "finish": {
+    "answered": 3788,
+    "turn_limit": 110
+  },
+  "with_answer": 3787,
+  "mean_searches": 3.789122626988199,
+  "searches_used": {
+    "0": 64,
+    "1": 401,
+    "2": 1314,
+    "3": 262,
+    "4": 82,
+    "5": 23,
+    "6": 1752
+  },
+  "cited_ids": 6672,
+  "unretrieved_cited_rate": 0.017985611510791366
+}

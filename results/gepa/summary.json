@@ -1,0 +1,63 @@
+{
+  "seed": 0,
+  "pareto_size": 300,
+  "feedback_set_size": 29577,
+  "minibatch": 3,
+  "proposals_per_iteration": 4,
+  "rollout_budget": 6000,
+  "rollouts": 5832,
+  "rollouts_generated": 5832,
+  "reflection": {
+    "model": "gpt-6-luna",
+    "calls": 72,
+    "tokens_in": 315586,
+    "tokens_out": 82092,
+    "cost_usd": 0.145209,
+    "cap_usd": 8.0,
+    "cap_reached": false,
+    "price_per_1m": {
+      "input": 0.2,
+      "output": 1.0
+    }
+  },
+  "stop_reason": "rollout_budget",
+  "candidates": 18,
+  "full_pareto_evaluations": 18,
+  "best_idx": 10,
+  "best_pareto_reward": 0.5530417195240945,
+  "best_pareto_joint_f1": 0.4336604551383637,
+  "seed_pareto_reward": 0.18757719471026907,
+  "seed_pareto_joint_f1": 0.09221186781162694,
+  "generation": {
+    "backend": "vllm",
+    "model": "Qwen/Qwen3.5-4B",
+    "temperature": 0.0,
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    },
+    "top_p": 0.8,
+    "top_k": 20,
+    "max_model_len": 32768,
+    "max_reply_tokens": 8192,
+    "capped_replies": 7
+  },
+  "retriever": {
+    "retriever": "hybrid-jev",
+    "embedding_model": "Qwen/Qwen3-Embedding-0.6B",
+    "depth": 50,
+    "rrf_k": 60,
+    "jev_provider": "openrouter",
+    "jev_model": "typesafe/jev-1.13",
+    "rerank_depth": 20,
+    "jev_stats": {
+      "requests": 8286,
+      "failed_searches": 0,
+      "capped_searches": 0,
+      "judgments": 536400,
+      "cached_judgments": 370680,
+      "cost": 1.7335309320000027,
+      "request_seconds": 3958.772048473358
+    }
+  },
+  "seconds_this_attempt": 2748
+}

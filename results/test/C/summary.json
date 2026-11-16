@@ -1,0 +1,68 @@
+{
+  "sampler": "tinker://b8b009e4-4441-5bf3-b0df-12125d133b77:train:0/sampler_weights/val-step-20",
+  "model": "Qwen/Qwen3.5-4B",
+  "renderer": "qwen3_5_disable_thinking",
+  "split": "test",
+  "pool": null,
+  "seed": 0,
+  "limit": null,
+  "types": null,
+  "stop_at_cite": true,
+  "max_searches": 6,
+  "system_prompt": "You are a deep research agent. Research the user's question with the search tool, which searches a collection of Wikipedia paragraphs. Work iteratively: search, read the results, then search again for whatever you still need, until you have found evidence for every part of the answer. You can search up to 6 times. Each result starts with the paragraph's ID in square brackets, followed by its title.\n\nWhen you are ready, give a short final answer and the IDs of the paragraphs that support it:\n<answer> short answer </answer>\n<cite> paragraph IDs, separated by commas </cite>",
+  "complete": true,
+  "stopped": null,
+  "scores": {
+    "ans_em": 0.474089276552078,
+    "ans_f1": 0.5991663497975656,
+    "sp_em": 0.46587993842996406,
+    "sp_f1": 0.6822749965387173,
+    "joint_em": 0.3155464340687532,
+    "joint_f1": 0.5008795028780478
+  },
+  "questions": 3898,
+  "finish": {
+    "answered": 3864,
+    "turn_limit": 34
+  },
+  "with_answer": 3523,
+  "mean_searches": 3.2398665982555155,
+  "searches_used": {
+    "0": 1,
+    "1": 373,
+    "2": 1621,
+    "3": 545,
+    "4": 286,
+    "5": 197,
+    "6": 875
+  },
+  "cited_ids": 8215,
+  "unretrieved_cited_rate": 0.004869141813755326,
+  "capped_replies": 342,
+  "seconds": 8928,
+  "tokens": {
+    "prefill": 49358273,
+    "sample": 7119588,
+    "train": 0
+  },
+  "cost_estimate": 23.4434,
+  "jev_cost": 2.2393022400000016,
+  "retrieval": {
+    "retriever": "hybrid-jev",
+    "embedding_model": "Qwen/Qwen3-Embedding-0.6B",
+    "depth": 50,
+    "rrf_k": 60,
+    "jev_provider": "openrouter",
+    "jev_model": "typesafe/jev-1.13",
+    "rerank_depth": 20,
+    "jev_stats": {
+      "requests": 4301,
+      "failed_searches": 0,
+      "capped_searches": 0,
+      "judgments": 111520,
+      "cached_judgments": 25500,
+      "cost": 2.2393022400000016,
+      "request_seconds": 3637.6412444114685
+    }
+  }
+}
