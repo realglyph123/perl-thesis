@@ -24,14 +24,16 @@ DATA = Path(os.environ.get("PERL_DATA_DIR", "data/processed"))
 
 
 def load_questions(split, seed, n, sample_seed=0, pool=None):
-    """pool: "pareto" or "grpo-val", the seed's fixed validation pools (perl.data.splits); n is ignored."""
+    """pool: "pareto", "grpo-val" or "selection", the seed's fixed validation pools (perl.data.splits); n is ignored."""
     path = DATA / "test.jsonl" if split == "test" else DATA / f"seed{seed}/{split}.jsonl"
     with open(path, encoding="utf-8") as f:
         records = [json.loads(line) for line in f]
     if pool:
-        from perl.data.splits import val_pools
+        from perl.data.splits import selection_set, val_pools
 
         assert split == "val", "the pools come from the validation split"
+        if pool == "selection":
+            return selection_set(seed, records)
         pareto, validation = val_pools(seed, records)
         return pareto if pool == "pareto" else validation
     if n and n < len(records):

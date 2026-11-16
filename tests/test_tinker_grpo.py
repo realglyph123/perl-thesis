@@ -61,7 +61,7 @@ class Future:
     def __init__(self, value):
         self.value = value
 
-    def result(self):
+    def result(self, timeout=None):
         return self.value
 
 
@@ -320,3 +320,80 @@ def test_tinker_eval_scores_resumes_and_caps(tokenizer, renderer, tmp_path):
     with pytest.raises(RuntimeError, match="new tag"):
         tinker_eval.evaluate("tinker://other", questions, tmp_path / "out", service=service,
                              retriever=FakeRetriever(), renderer=renderer)
+
+
+
+class StopSampler(FakeSampler):
+    """Like Tinker with stop strings: the reply ends right after </cite> (kept); end-of-turn still stops."""
+
+    def sample(self, prompt, num_samples, params):
+        response = super().sample(prompt, num_samples, params)
+        seq = response.value.sequences[0]
+        text = self.tokenizer.decode(seq.tokens[:-1]) + "\nWait, let me check again. <answer> loop </answer>"
+        if params.stop == ["</cite>"] and "</cite>" in text:
+            text = text[:text.index("</cite>") + len("</cite>")]
+            tokens = self.tokenizer.encode(text, add_special_tokens=False)
+        else:
+            tokens = self.tokenizer.encode(text, add_special_tokens=False) + [248046]
+        return Future(Response(Seq(tokens, [-0.5] * len(tokens))))
+
+
+def test_stop_at_cite_ends_the_answer_and_keeps_turns_clean(tokenizer, renderer):
+    from perl.harness.loop import run_episodes
+
+    q = rows(1, "t")[0]
+    for stop_at_cite, expected in ((True, "at"), (False, "loop")):
+        sampler = StopSampler(tokenizer, 0, [])
+        backend = tinker_grpo.TinkerBackend(sampler, renderer, temperature=0.0, stop_at_cite=stop_at_cite)
+        episode = run_episodes([q], backend, FakeRetriever(), load_seed_prompt(), [load_search_tool()])[0]
+        replies = [m["content"] for m in episode.messages if m["role"] == "assistant"]
+        assert all("<|im_end|>" not in r for r in replies)  # end-of-turn token never leaks into the history
+        assert episode.answer == ("a0" if stop_at_cite else "loop") and episode.finish == "answered"
+        assert replies[-1].endswith("</cite>") == stop_at_cite
+        assert backend.settings["stop_at_cite"] == stop_at_cite
+
+
+
+def test_a_finished_run_continues_with_more_steps(tokenizer, renderer, tmp_path):
+    train_path = write_jsonl(tmp_path / "train.jsonl", rows(400, "t"))
+    val_path = write_jsonl(tmp_path / "val.jsonl", rows(600, "v"))
+    out = tmp_path / "out"
+    service = FakeService(tokenizer)
+    kwargs = dict(val_every=2, save_every=1, recipe={"groups_per_step": 2}, val_limit=2, service=service,
+                  retriever=FakeRetriever(), renderer=renderer, max_cost=100)
+    assert tinker_grpo.train(out, train_path, val_path, max_steps=2, **kwargs)["stopped"] == "finished"
+    with pytest.raises(RuntimeError, match="finished"):
+        tinker_grpo.train(out, train_path, val_path, max_steps=2, **kwargs)
+    summary = tinker_grpo.train(out, train_path, val_path, max_steps=4, **kwargs)
+    assert summary["steps_done"] == 4 and service.trainings[-1].start == "tinker://fake/state/step-2"
+    history = json.loads((out / "validation.json").read_text())["history"]
+    assert [r["step"] for r in history] == [0, 2, 4]
+
+
+
+def test_a_new_run_starts_from_another_runs_checkpoint(tokenizer, renderer, tmp_path):
+    train_path = write_jsonl(tmp_path / "train.jsonl", rows(400, "t"))
+    val_path = write_jsonl(tmp_path / "val.jsonl", rows(600, "v"))
+    service = FakeService(tokenizer)
+    init = {"checkpoint": "tinker://other/weights/step-10", "step": 10, "cursor": 40, "rollouts_generated": 320}
+    summary = tinker_grpo.train(tmp_path / "out", train_path, val_path, max_steps=12, val_every=3, save_every=1,
+                                max_cost=100, recipe={"groups_per_step": 2, "reward_version": 3}, val_limit=2,
+                                service=service, retriever=FakeRetriever(), renderer=renderer, init=init)
+    assert service.trainings[0].start == "tinker://other/weights/step-10"  # weights and optimizer state
+    assert summary["steps_done"] == 12 and summary["rollouts_generated"] > 320
+    assert [r["step"] for r in json.loads((tmp_path / "out" / "validation.json").read_text())["history"]] == [12]
+    log = [json.loads(line) for line in (tmp_path / "out" / "log.jsonl").read_text().splitlines()]
+    assert [r["step"] for r in log] == [11, 12] and log[0]["questions_used"] > 40
+
+
+def test_mixed_order_oversamples_types_and_skips_used_questions():
+    import collections
+
+    rows = ([{"id": f"hotpotqa_{i}", "source": "hotpotqa"} for i in range(600)]
+            + [{"id": f"musique_{h}hop__{i}", "source": "musique"} for h in (2, 3, 4) for i in range(200)])
+    weights = {"hotpot": 0.15, "2hop": 0.35, "3hop": 0.3, "4hop": 0.2}
+    order = tinker_grpo.mixed_order(rows[50:], weights, seed=0)
+    first = collections.Counter(tinker_grpo.question_type(r) for r in order[:400])
+    assert abs(first["hotpot"] / 400 - 0.15) < 0.06 and abs(first["4hop"] / 400 - 0.2) < 0.06
+    assert len(order) == len(rows) - 50 and not {r["id"] for r in rows[:50]} & {r["id"] for r in order}
+    assert order == tinker_grpo.mixed_order(rows[50:], weights, seed=0)  # deterministic

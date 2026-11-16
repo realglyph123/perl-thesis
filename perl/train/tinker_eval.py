@@ -32,26 +32,31 @@ def summarize(traces):
 
 
 def evaluate(sampler_path, questions, out_dir, batch=100, max_cost=20.0, service=None, retriever=None,
-             renderer=None, settings=None):
-    """Runs (or resumes) the evaluation into out_dir. `service`, `retriever` and `renderer` are for tests."""
+             renderer=None, settings=None, system_prompt=None, stop_at_cite=False, max_searches=None):
+    """Runs (or resumes) the evaluation into out_dir. `service`, `retriever` and `renderer` are for tests.
+    max_searches: the harness's search limit (default perl.harness.format.MAX_SEARCHES, 6); a different limit also
+    needs a system prompt that states it."""
     import tinker
     from tinker_cookbook.renderers import get_renderer
     from tinker_cookbook.tokenizer_utils import get_tokenizer
 
     from perl.eval import score
-    from perl.harness.format import load_search_tool, load_seed_prompt
+    from perl.harness.format import MAX_SEARCHES, load_search_tool, load_seed_prompt
     from perl.harness.loop import run_episodes
     from perl.retrieval import check_retriever, retriever_settings
     from perl.train.tinker_grpo import MODEL, RENDERER, TinkerBackend, estimate_cost
 
+    max_searches = max_searches or MAX_SEARCHES
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     state_path = out / "state.json"
     state = json.loads(state_path.read_text()) if state_path.exists() else {
-        "sampler": sampler_path, "tokens": {"prefill": 0, "sample": 0, "train": 0}, "jev_cost": 0.0,
+        "sampler": sampler_path, "system_prompt": system_prompt, "stop_at_cite": stop_at_cite,
+        "max_searches": max_searches, "tokens": {"prefill": 0, "sample": 0, "train": 0}, "jev_cost": 0.0,
         "capped_replies": 0, "seconds": 0.0}
-    if state["sampler"] != sampler_path:
-        raise RuntimeError(f"{out} evaluates {state['sampler']}; use a new tag")
+    if (state["sampler"], state.get("system_prompt"), state.get("stop_at_cite", False),
+            state.get("max_searches", MAX_SEARCHES)) != (sampler_path, system_prompt, stop_at_cite, max_searches):
+        raise RuntimeError(f"{out} was started with another checkpoint or prompt; use a new tag")
     traces_path, predictions_path = out / "traces.jsonl", out / "predictions.jsonl"
     done = set()
     if traces_path.exists():
@@ -67,7 +72,7 @@ def evaluate(sampler_path, questions, out_dir, batch=100, max_cost=20.0, service
     service = service or tinker.ServiceClient(user_metadata={"perl_run": f"tinker-eval/{out.name}"})
     sampler = service.create_sampling_client(model_path=sampler_path)
     renderer = renderer or get_renderer(RENDERER, get_tokenizer(MODEL))
-    system, tools = load_seed_prompt(), [load_search_tool()]
+    system, tools = system_prompt or load_seed_prompt(), [load_search_tool()]
     tokens = state["tokens"]
 
     stopped, last_batch_cost = None, 0.0
@@ -77,8 +82,8 @@ def evaluate(sampler_path, questions, out_dir, batch=100, max_cost=20.0, service
             break
         started, cost_before = time.time(), estimate_cost(tokens)
         chunk = todo[i:i + batch]
-        backend = TinkerBackend(sampler, renderer, 0.0, tokens=tokens)
-        episodes = run_episodes(chunk, backend, retriever, system, tools)
+        backend = TinkerBackend(sampler, renderer, 0.0, tokens=tokens, stop_at_cite=stop_at_cite)
+        episodes = run_episodes(chunk, backend, retriever, system, tools, max_searches=max_searches)
         check_retriever(retriever)  # stop rather than score the rest with plain hybrid order
         with traces_path.open("a", encoding="utf-8") as tf, predictions_path.open("a", encoding="utf-8") as pf:
             for e in episodes:
@@ -96,6 +101,8 @@ def evaluate(sampler_path, questions, out_dir, batch=100, max_cost=20.0, service
     gold = {q["id"]: q for q in questions}
     scores = [score({"answer": t["answer"], "cited": t["cited"]}, gold[t["id"]]) for t in traces]
     summary = {"sampler": sampler_path, "model": MODEL, "renderer": RENDERER, **(settings or {}),
+               "stop_at_cite": stop_at_cite, "max_searches": max_searches,
+               "system_prompt": system,
                "complete": len(traces) == len(questions), "stopped": stopped,
                "scores": {k: sum(s[k] for s in scores) / len(scores) for k in scores[0]} if scores else {},
                **(summarize(traces) if traces else {}),
@@ -113,7 +120,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--sampler", required=True, help="tinker://.../sampler_weights/<name>")
     p.add_argument("--split", choices=["val", "test"], default="test")
-    p.add_argument("--pool", choices=["grpo-val", "pareto"], default=None)
+    p.add_argument("--pool", choices=["grpo-val", "pareto", "selection"], default=None)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--tag", required=True)
     p.add_argument("--batch", type=int, default=100)
@@ -123,6 +130,11 @@ def main():
     p.add_argument("--data-dir", default="data")
     p.add_argument("--runs-dir", default="runs/tinker-eval")
     p.add_argument("--env-file", default="~/.config/perl/tinker.env")
+    p.add_argument("--stop-at-cite", action="store_true", help="end each reply at its first </cite>")
+    p.add_argument("--prompt", default=None, help="system prompt file (Condition A: GEPA's best prompt); default: the seed prompt")
+    p.add_argument("--limit", type=int, default=None, help="only the first N questions (of the pool's fixed order)")
+    p.add_argument("--types", default=None, help="only these question types, e.g. musique_3hop,musique_4hop")
+    p.add_argument("--max-searches", type=int, default=None, help="search limit (default 6); state it in --prompt")
     args = p.parse_args()
 
     load_env_file(args.env_file)
@@ -133,9 +145,15 @@ def main():
     os.environ["PERL_JEV_MAX_COST"] = str(args.jev_max_cost)
     import perl.harness.run as run_module
     run_module.DATA = data / "processed"
-    questions = load_questions(args.split, args.seed, 0, pool=args.pool)
+    questions = load_questions(args.split, args.seed, 0, pool=args.pool)[:args.limit]
+    if args.types:
+        from perl.data.splits import question_type
+        questions = [q for q in questions if question_type(q) in args.types.split(",")]
     summary = evaluate(args.sampler, questions, Path(args.runs_dir) / args.tag, batch=args.batch,
-                       max_cost=args.max_cost, settings={"split": args.split, "pool": args.pool, "seed": args.seed})
+                       max_cost=args.max_cost, settings={"split": args.split, "pool": args.pool, "seed": args.seed,
+                                                         "limit": args.limit, "types": args.types},
+                       system_prompt=Path(args.prompt).read_text(encoding="utf-8").strip() if args.prompt else None,
+                       stop_at_cite=args.stop_at_cite, max_searches=args.max_searches)
     print(json.dumps({k: summary.get(k) for k in ("complete", "stopped", "scores", "questions", "finish",
                                                   "mean_searches", "capped_replies", "cost_estimate", "jev_cost")},
                      indent=2))

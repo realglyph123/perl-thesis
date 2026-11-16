@@ -43,3 +43,56 @@ def test_reward_with_real_scorer():
     gold_pred = {"answer": "Chen Zheng", "cited": ["a", "b"]}
     assert reward(gold_pred, ["a", "b"], GOLD) == pytest.approx(1.0 + 0.05 + 0.1)
     assert reward({"answer": "", "cited": []}, [], GOLD) == 0.0
+
+
+def test_reward_v2_pays_evidence_only_for_answers_and_penalizes_turn_limit():
+    from types import SimpleNamespace
+
+    from perl.reward import EVIDENCE_WEIGHT, TURN_LIMIT_PENALTY, episode_reward
+
+    gold = {"id": "q", "source": "hotpotqa", "question": "?", "answer": "Paris", "supporting_facts": ["d1", "d2"]}
+
+    def episode(answer, cited, finish):
+        return SimpleNamespace(answer=answer, cited=cited, seen={"d1", "d2"}, finish=finish,
+                               prediction=lambda: {"answer": answer, "cited": cited})
+
+    stuck = episode("", [], "turn_limit")
+    assert episode_reward(stuck, gold) == pytest.approx(EVIDENCE_WEIGHT)  # v1: evidence credit without answering
+    assert episode_reward(stuck, gold, version=2) == pytest.approx(-TURN_LIMIT_PENALTY)
+    right = episode("Paris", ["d1", "d2"], "answered")
+    assert episode_reward(right, gold, version=2) == pytest.approx(episode_reward(right, gold))
+    wrong = episode("Lyon", ["d1"], "answered")  # answered but wrong still earns the evidence credit
+    assert episode_reward(wrong, gold, version=2) == pytest.approx(episode_reward(wrong, gold))
+
+
+
+def test_reward_v3_adds_the_joint_em_bonus():
+    from types import SimpleNamespace
+
+    from perl.reward import JOINT_EM_WEIGHT, episode_reward
+
+    gold = {"id": "q", "source": "hotpotqa", "question": "?", "answer": "Paris", "supporting_facts": ["d1", "d2"]}
+    ep = lambda answer, cited: SimpleNamespace(answer=answer, cited=cited, seen={"d1", "d2", "d3"}, finish="answered",
+                                               prediction=lambda: {"answer": answer, "cited": cited})
+    exact, over_cited = ep("Paris", ["d1", "d2"]), ep("Paris", ["d1", "d2", "d3"])
+    assert episode_reward(exact, gold, version=3) == pytest.approx(episode_reward(exact, gold, version=2) + JOINT_EM_WEIGHT)
+    assert episode_reward(over_cited, gold, version=3) == pytest.approx(episode_reward(over_cited, gold, version=2))
+
+
+def test_reward_v4_weights_the_answer_more():
+    from types import SimpleNamespace
+
+    from perl.reward import ANSWER_F1_WEIGHT, ANSWER_F1_WEIGHT_V4, episode_reward
+
+    gold = {"id": "q", "source": "hotpotqa", "question": "?", "answer": "Paris", "supporting_facts": ["d1", "d2"]}
+    ep = lambda answer, cited, finish="answered": SimpleNamespace(answer=answer, cited=cited, seen={"d1", "d2"},
+                                                                 finish=finish,
+                                                                 prediction=lambda: {"answer": answer, "cited": cited})
+    exact = ep("Paris", ["d1", "d2"])
+    assert episode_reward(exact, gold, version=4) == pytest.approx(
+        episode_reward(exact, gold, version=2) + ANSWER_F1_WEIGHT_V4 - ANSWER_F1_WEIGHT)
+    right_answer_wrong_cites = ep("Paris", ["d9"])  # joint F1 0: v2 pays 0.05 + 0.1 evidence, v4 0.3 + 0.1
+    assert episode_reward(right_answer_wrong_cites, gold, version=2) == pytest.approx(0.15)
+    assert episode_reward(right_answer_wrong_cites, gold, version=4) == pytest.approx(0.4)
+    stuck = ep("", [], "turn_limit")
+    assert episode_reward(stuck, gold, version=4) == pytest.approx(episode_reward(stuck, gold, version=2))
