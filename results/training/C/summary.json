@@ -1,0 +1,87 @@
+{
+  "stopped": "finished",
+  "steps_done": 20,
+  "best": {
+    "step": 20,
+    "joint_f1": 0.5904508636788048,
+    "joint_em": 0.41,
+    "ans_f1": 0.7108452380952381,
+    "searches": 2.94,
+    "answered": 199,
+    "rollouts": 200,
+    "capped_replies": 12,
+    "sampler_path": "tinker://b8b009e4-4441-5bf3-b0df-12125d133b77:train:0/sampler_weights/val-step-20",
+    "rollouts_generated": 7024,
+    "questions_used": 878,
+    "cost_estimate": 51.4421
+  },
+  "rollouts_generated": 7024,
+  "questions_used": 878,
+  "tokens": {
+    "prefill": 82847145,
+    "sample": 7441042,
+    "train": 22556752
+  },
+  "cost_estimate": 51.4421,
+  "prices": {
+    "prefill": 0.33,
+    "sample": 1.005,
+    "train": 0.737
+  },
+  "retrieval": {
+    "retriever": "hybrid-jev",
+    "embedding_model": "Qwen/Qwen3-Embedding-0.6B",
+    "depth": 50,
+    "rrf_k": 60,
+    "jev_provider": "openrouter",
+    "jev_model": "typesafe/jev-1.13",
+    "rerank_depth": 20,
+    "jev_stats": {
+      "requests": 1732,
+      "failed_searches": 0,
+      "capped_searches": 0,
+      "judgments": 36540,
+      "cached_judgments": 1900,
+      "cost": 4.2249460260000005,
+      "request_seconds": 1505.889374256134
+    }
+  },
+  "config": {
+    "model": "Qwen/Qwen3.5-4B",
+    "renderer": "qwen3_5_disable_thinking",
+    "recipe": {
+      "learning_rate": 4e-05,
+      "lora_rank": 32,
+      "group_size": 8,
+      "groups_per_step": 32,
+      "temperature": 1.0,
+      "kl_beta": 0.0,
+      "loss_fn": "ppo",
+      "clip_epsilon": 0.2,
+      "max_extra_rounds": 3,
+      "adam": {
+        "beta1": 0.9,
+        "beta2": 0.95,
+        "eps": 1e-08
+      },
+      "stop_at_cite": true,
+      "reward_version": 2
+    },
+    "seed": 0,
+    "max_steps": 20,
+    "val_every": 3,
+    "save_every": 1,
+    "gate": null,
+    "val_limit": null,
+    "train_path": "/Users/kernel/thesis-experiment/data/processed/seed0/train.jsonl",
+    "val_path": "/Users/kernel/thesis-experiment/data/processed/seed0/val.jsonl",
+    "system_prompt": "You are a deep research agent. Research the user's question with the search tool, which searches a collection of Wikipedia paragraphs. Work iteratively: search, read the results, then search again for whatever you still need, until you have found evidence for every part of the answer. You can search up to 6 times. Each result starts with the paragraph's ID in square brackets, followed by its title.\n\nWhen you are ready, give a short final answer and the IDs of the paragraphs that support it:\n<answer> short answer </answer>\n<cite> paragraph IDs, separated by commas </cite>",
+    "max_rollout_tokens": 32768,
+    "max_reply_tokens": 8192,
+    "retriever": "hybrid-jev",
+    "billing_run": "condition-c-v2-qwen35/seed0",
+    "max_cost": 60.0,
+    "started_at": 1794036816.469652,
+    "init": null
+  }
+}

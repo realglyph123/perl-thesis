@@ -1,0 +1,10 @@
+Copied from runs/ on Kernel's machine (runs/ is gitignored). Condition letters are the thesis names.
+test/A      <- runs/tinker-eval/a-qwen35-v2-step10-test
+test/B      <- runs/eval/b-qwen35-test
+test/C      <- runs/tinker-eval/c-v2-qwen35-step20-test
+test/D      <- runs/eval/d-qwen35-test
+training/A  <- runs/tinker/condition-a-qwen35-v2/seed0
+training/C  <- runs/tinker/condition-c-v2-qwen35/seed0
+gepa        <- runs/gepa/qwen35-seed0
+stats.json, errors.json <- runs/final-stats/ (experiments/final_stats/final_stats.py and error_analysis.py)
+Full traces (55-79 MB per condition) are not committed: runs/final-stats/test/<X>/traces.jsonl on Kernel's machine.

@@ -1,0 +1,7 @@
+# Separate venv for Condition C on Tinker (perl/train/tinker_grpo.py, tinker_eval.py): tinker-cookbook pins an
+# older transformers than requirements.txt.
+#   python3.11 -m venv .venv-tinker && .venv-tinker/bin/pip install -r requirements-tinker.txt
+tinker-cookbook @ git+https://github.com/thinking-machines-lab/tinker-cookbook@54b3cb293038ccf2e49952e46ed5abac7119fdf8
+bm25s==0.3.11
+PyStemmer==3.1.0
+pytest

@@ -1,0 +1,855 @@
+{
+ "n": 3898,
+ "outcomes": [
+  {
+   "group": "All",
+   "n": 3898,
+   "D": {
+    "exact": 108,
+    "cite": 187,
+    "reason": 133,
+    "search": 73,
+    "none": 3397
+   },
+   "B": {
+    "exact": 430,
+    "cite": 1546,
+    "reason": 842,
+    "search": 939,
+    "none": 141
+   },
+   "C": {
+    "exact": 1230,
+    "cite": 1221,
+    "reason": 588,
+    "search": 476,
+    "none": 383
+   },
+   "A": {
+    "exact": 1010,
+    "cite": 1212,
+    "reason": 732,
+    "search": 877,
+    "none": 67
+   }
+  },
+  {
+   "group": "HotpotQA",
+   "n": 1481,
+   "D": {
+    "exact": 93,
+    "cite": 101,
+    "reason": 82,
+    "search": 8,
+    "none": 1197
+   },
+   "B": {
+    "exact": 377,
+    "cite": 689,
+    "reason": 330,
+    "search": 75,
+    "none": 10
+   },
+   "C": {
+    "exact": 749,
+    "cite": 441,
+    "reason": 215,
+    "search": 50,
+    "none": 26
+   },
+   "A": {
+    "exact": 654,
+    "cite": 466,
+    "reason": 292,
+    "search": 59,
+    "none": 10
+   }
+  },
+  {
+   "group": "MuSiQue 2-hop",
+   "n": 1252,
+   "D": {
+    "exact": 11,
+    "cite": 55,
+    "reason": 37,
+    "search": 23,
+    "none": 1126
+   },
+   "B": {
+    "exact": 50,
+    "cite": 573,
+    "reason": 336,
+    "search": 256,
+    "none": 37
+   },
+   "C": {
+    "exact": 372,
+    "cite": 377,
+    "reason": 234,
+    "search": 135,
+    "none": 134
+   },
+   "A": {
+    "exact": 295,
+    "cite": 379,
+    "reason": 312,
+    "search": 238,
+    "none": 28
+   }
+  },
+  {
+   "group": "MuSiQue 3-hop",
+   "n": 760,
+   "D": {
+    "exact": 3,
+    "cite": 24,
+    "reason": 12,
+    "search": 26,
+    "none": 695
+   },
+   "B": {
+    "exact": 3,
+    "cite": 211,
+    "reason": 148,
+    "search": 355,
+    "none": 43
+   },
+   "C": {
+    "exact": 101,
+    "cite": 278,
+    "reason": 105,
+    "search": 162,
+    "none": 114
+   },
+   "A": {
+    "exact": 60,
+    "cite": 265,
+    "reason": 100,
+    "search": 320,
+    "none": 15
+   }
+  },
+  {
+   "group": "MuSiQue 4-hop",
+   "n": 405,
+   "D": {
+    "exact": 1,
+    "cite": 7,
+    "reason": 2,
+    "search": 16,
+    "none": 379
+   },
+   "B": {
+    "exact": 0,
+    "cite": 73,
+    "reason": 28,
+    "search": 253,
+    "none": 51
+   },
+   "C": {
+    "exact": 8,
+    "cite": 125,
+    "reason": 34,
+    "search": 129,
+    "none": 109
+   },
+   "A": {
+    "exact": 1,
+    "cite": 102,
+    "reason": 28,
+    "search": 260,
+    "none": 14
+   }
+  }
+ ],
+ "behaviour": {
+  "D": {
+   "answered_pct": 13.0,
+   "finish": {
+    "turn_limit": 3373,
+    "answered": 525
+   },
+   "searches_mean": 5.64,
+   "words_before_answer_mean": 74,
+   "words_before_answer_median": 51,
+   "zero_words_before_answer_pct": 4.9,
+   "evidence_recall_pct": 84.5,
+   "all_gold_retrieved_pct": 69.7,
+   "cited_per_answer": 2.97,
+   "gold_per_question": 2.4,
+   "over_cite_pct": 49.2,
+   "under_cite_pct": 46.1,
+   "unretrieved_cite_pct": 0.7,
+   "answer_words_mean": 7.8
+  },
+  "B": {
+   "answered_pct": 97.2,
+   "finish": {
+    "answered": 3788,
+    "turn_limit": 110
+   },
+   "searches_mean": 3.79,
+   "words_before_answer_mean": 0,
+   "words_before_answer_median": 0,
+   "zero_words_before_answer_pct": 100.0,
+   "evidence_recall_pct": 81.9,
+   "all_gold_retrieved_pct": 65.9,
+   "cited_per_answer": 1.76,
+   "gold_per_question": 2.4,
+   "over_cite_pct": 41.8,
+   "under_cite_pct": 77.8,
+   "unretrieved_cite_pct": 1.8,
+   "answer_words_mean": 3.7
+  },
+  "C": {
+   "answered_pct": 90.4,
+   "finish": {
+    "answered": 3864,
+    "turn_limit": 34
+   },
+   "searches_mean": 3.24,
+   "words_before_answer_mean": 409,
+   "words_before_answer_median": 171,
+   "zero_words_before_answer_pct": 0,
+   "evidence_recall_pct": 87.0,
+   "all_gold_retrieved_pct": 72.1,
+   "cited_per_answer": 2.33,
+   "gold_per_question": 2.4,
+   "over_cite_pct": 42.7,
+   "under_cite_pct": 44.4,
+   "unretrieved_cite_pct": 0.5,
+   "answer_words_mean": 2.6
+  },
+  "A": {
+   "answered_pct": 99.8,
+   "finish": {
+    "answered": 3897,
+    "turn_limit": 1
+   },
+   "searches_mean": 2.89,
+   "words_before_answer_mean": 6,
+   "words_before_answer_median": 0,
+   "zero_words_before_answer_pct": 95.4,
+   "evidence_recall_pct": 84.7,
+   "all_gold_retrieved_pct": 68.8,
+   "cited_per_answer": 2.41,
+   "gold_per_question": 2.4,
+   "over_cite_pct": 49.4,
+   "under_cite_pct": 53.2,
+   "unretrieved_cite_pct": 0.4,
+   "answer_words_mean": 2.9
+  }
+ },
+ "wrong_hop": {
+  "D": {
+   "wrong": 206,
+   "intermediate": 36,
+   "pct": 17.5
+  },
+  "B": {
+   "wrong": 1781,
+   "intermediate": 633,
+   "pct": 35.5
+  },
+  "C": {
+   "wrong": 1064,
+   "intermediate": 459,
+   "pct": 43.1
+  },
+  "A": {
+   "wrong": 1609,
+   "intermediate": 679,
+   "pct": 42.2
+  }
+ },
+ "by_type": {
+  "HotpotQA yes/no": {
+   "n": 91,
+   "D": {
+    "joint_f1": 12.1,
+    "joint_em": 12.1,
+    "ans_f1": 12.1,
+    "sp_f1": 34.9
+   },
+   "B": {
+    "joint_f1": 77.8,
+    "joint_em": 72.5,
+    "ans_f1": 81.3,
+    "sp_f1": 93.0
+   },
+   "C": {
+    "joint_f1": 89.2,
+    "joint_em": 85.7,
+    "ans_f1": 92.3,
+    "sp_f1": 95.4
+   },
+   "A": {
+    "joint_f1": 79.5,
+    "joint_em": 74.7,
+    "ans_f1": 81.3,
+    "sp_f1": 94.0
+   }
+  },
+  "HotpotQA other": {
+   "n": 1390,
+   "D": {
+    "joint_f1": 11.0,
+    "joint_em": 5.9,
+    "ans_f1": 13.0,
+    "sp_f1": 14.9
+   },
+   "B": {
+    "joint_f1": 52.5,
+    "joint_em": 22.4,
+    "ans_f1": 67.3,
+    "sp_f1": 74.1
+   },
+   "C": {
+    "joint_f1": 68.8,
+    "joint_em": 48.3,
+    "ans_f1": 75.1,
+    "sp_f1": 87.4
+   },
+   "A": {
+    "joint_f1": 64.1,
+    "joint_em": 42.2,
+    "ans_f1": 71.1,
+    "sp_f1": 86.8
+   }
+  },
+  "MuSiQue 2-hop": {
+   "n": 1252,
+   "D": {
+    "joint_f1": 3.1,
+    "joint_em": 0.9,
+    "ans_f1": 5.2,
+    "sp_f1": 5.0
+   },
+   "B": {
+    "joint_f1": 26.7,
+    "joint_em": 4.0,
+    "ans_f1": 46.9,
+    "sp_f1": 45.2
+   },
+   "C": {
+    "joint_f1": 45.1,
+    "joint_em": 29.7,
+    "ans_f1": 57.5,
+    "sp_f1": 62.0
+   },
+   "A": {
+    "joint_f1": 38.9,
+    "joint_em": 23.6,
+    "ans_f1": 51.1,
+    "sp_f1": 62.5
+   }
+  },
+  "MuSiQue 3-hop": {
+   "n": 760,
+   "D": {
+    "joint_f1": 2.2,
+    "joint_em": 0.4,
+    "ans_f1": 3.5,
+    "sp_f1": 4.0
+   },
+   "B": {
+    "joint_f1": 12.2,
+    "joint_em": 0.4,
+    "ans_f1": 28.2,
+    "sp_f1": 29.6
+   },
+   "C": {
+    "joint_f1": 35.3,
+    "joint_em": 13.3,
+    "ans_f1": 46.8,
+    "sp_f1": 55.7
+   },
+   "A": {
+    "joint_f1": 28.3,
+    "joint_em": 7.9,
+    "ans_f1": 40.7,
+    "sp_f1": 55.6
+   }
+  },
+  "MuSiQue 4-hop": {
+   "n": 405,
+   "D": {
+    "joint_f1": 1.3,
+    "joint_em": 0.2,
+    "ans_f1": 2.2,
+    "sp_f1": 2.7
+   },
+   "B": {
+    "joint_f1": 4.4,
+    "joint_em": 0.0,
+    "ans_f1": 17.4,
+    "sp_f1": 17.5
+   },
+   "C": {
+    "joint_f1": 20.3,
+    "joint_em": 2.0,
+    "ans_f1": 32.6,
+    "sp_f1": 39.1
+   },
+   "A": {
+    "joint_f1": 11.7,
+    "joint_em": 0.2,
+    "ans_f1": 24.5,
+    "sp_f1": 37.4
+   }
+  }
+ },
+ "pairs": {
+  "A-C": {
+   "joint_f1": [
+    {
+     "type": "HotpotQA yes/no",
+     "n": 91,
+     "diff": -9.7,
+     "ci": [
+      -16.1,
+      -3.8
+     ],
+     "p_holm": 0.0058
+    },
+    {
+     "type": "HotpotQA other",
+     "n": 1390,
+     "diff": -4.7,
+     "ci": [
+      -6.3,
+      -3.1
+     ],
+     "p_holm": 5e-08
+    },
+    {
+     "type": "MuSiQue 2-hop",
+     "n": 1252,
+     "diff": -6.3,
+     "ci": [
+      -8.1,
+      -4.5
+     ],
+     "p_holm": 5.6e-10
+    },
+    {
+     "type": "MuSiQue 3-hop",
+     "n": 760,
+     "diff": -7.0,
+     "ci": [
+      -9.3,
+      -4.7
+     ],
+     "p_holm": 1e-08
+    },
+    {
+     "type": "MuSiQue 4-hop",
+     "n": 405,
+     "diff": -8.5,
+     "ci": [
+      -11.4,
+      -5.8
+     ],
+     "p_holm": 1.3e-08
+    }
+   ],
+   "joint_em": [
+    {
+     "type": "HotpotQA yes/no",
+     "n": 91,
+     "diff": -11.0,
+     "ci": [
+      -19.8,
+      -3.3
+     ],
+     "p_holm": 0.027
+    },
+    {
+     "type": "HotpotQA other",
+     "n": 1390,
+     "diff": -6.1,
+     "ci": [
+      -8.1,
+      -4.1
+     ],
+     "p_holm": 2.7e-08
+    },
+    {
+     "type": "MuSiQue 2-hop",
+     "n": 1252,
+     "diff": -6.2,
+     "ci": [
+      -8.2,
+      -4.2
+     ],
+     "p_holm": 2e-08
+    },
+    {
+     "type": "MuSiQue 3-hop",
+     "n": 760,
+     "diff": -5.4,
+     "ci": [
+      -7.5,
+      -3.4
+     ],
+     "p_holm": 1.1e-06
+    },
+    {
+     "type": "MuSiQue 4-hop",
+     "n": 405,
+     "diff": -1.7,
+     "ci": [
+      -3.2,
+      -0.2
+     ],
+     "p_holm": 0.027
+    }
+   ]
+  },
+  "A-B": {
+   "joint_f1": [
+    {
+     "type": "HotpotQA yes/no",
+     "n": 91,
+     "diff": 1.7,
+     "ci": [
+      -0.2,
+      3.9
+     ],
+     "p_holm": 0.11
+    },
+    {
+     "type": "HotpotQA other",
+     "n": 1390,
+     "diff": 11.6,
+     "ci": [
+      10.0,
+      13.2
+     ],
+     "p_holm": 1.8e-47
+    },
+    {
+     "type": "MuSiQue 2-hop",
+     "n": 1252,
+     "diff": 12.2,
+     "ci": [
+      10.5,
+      13.9
+     ],
+     "p_holm": 3.1e-41
+    },
+    {
+     "type": "MuSiQue 3-hop",
+     "n": 760,
+     "diff": 16.1,
+     "ci": [
+      14.0,
+      18.2
+     ],
+     "p_holm": 1.3e-40
+    },
+    {
+     "type": "MuSiQue 4-hop",
+     "n": 405,
+     "diff": 7.3,
+     "ci": [
+      5.3,
+      9.4
+     ],
+     "p_holm": 1.4e-11
+    }
+   ],
+   "joint_em": [
+    {
+     "type": "HotpotQA yes/no",
+     "n": 91,
+     "diff": 2.2,
+     "ci": [
+      -3.3,
+      7.7
+     ],
+     "p_holm": 0.97
+    },
+    {
+     "type": "HotpotQA other",
+     "n": 1390,
+     "diff": 19.8,
+     "ci": [
+      17.4,
+      22.2
+     ],
+     "p_holm": 1.2e-47
+    },
+    {
+     "type": "MuSiQue 2-hop",
+     "n": 1252,
+     "diff": 19.6,
+     "ci": [
+      17.3,
+      21.8
+     ],
+     "p_holm": 2e-52
+    },
+    {
+     "type": "MuSiQue 3-hop",
+     "n": 760,
+     "diff": 7.5,
+     "ci": [
+      5.7,
+      9.5
+     ],
+     "p_holm": 3.6e-13
+    },
+    {
+     "type": "MuSiQue 4-hop",
+     "n": 405,
+     "diff": 0.2,
+     "ci": [
+      0.0,
+      0.7
+     ],
+     "p_holm": 1.0
+    }
+   ]
+  },
+  "C-B": {
+   "joint_f1": [
+    {
+     "type": "HotpotQA yes/no",
+     "n": 91,
+     "diff": 11.4,
+     "ci": [
+      5.7,
+      17.6
+     ],
+     "p_holm": 0.00085
+    },
+    {
+     "type": "HotpotQA other",
+     "n": 1390,
+     "diff": 16.3,
+     "ci": [
+      14.5,
+      18.1
+     ],
+     "p_holm": 3.7e-64
+    },
+    {
+     "type": "MuSiQue 2-hop",
+     "n": 1252,
+     "diff": 18.5,
+     "ci": [
+      16.5,
+      20.4
+     ],
+     "p_holm": 8.3e-59
+    },
+    {
+     "type": "MuSiQue 3-hop",
+     "n": 760,
+     "diff": 23.1,
+     "ci": [
+      20.6,
+      25.6
+     ],
+     "p_holm": 7.6e-54
+    },
+    {
+     "type": "MuSiQue 4-hop",
+     "n": 405,
+     "diff": 15.9,
+     "ci": [
+      13.1,
+      18.6
+     ],
+     "p_holm": 2.5e-23
+    }
+   ],
+   "joint_em": [
+    {
+     "type": "HotpotQA yes/no",
+     "n": 91,
+     "diff": 13.2,
+     "ci": [
+      6.6,
+      20.9
+     ],
+     "p_holm": 0.0013
+    },
+    {
+     "type": "HotpotQA other",
+     "n": 1390,
+     "diff": 25.9,
+     "ci": [
+      23.3,
+      28.5
+     ],
+     "p_holm": 1e-65
+    },
+    {
+     "type": "MuSiQue 2-hop",
+     "n": 1252,
+     "diff": 25.7,
+     "ci": [
+      23.3,
+      28.2
+     ],
+     "p_holm": 3.5e-69
+    },
+    {
+     "type": "MuSiQue 3-hop",
+     "n": 760,
+     "diff": 12.9,
+     "ci": [
+      10.5,
+      15.4
+     ],
+     "p_holm": 3.4e-22
+    },
+    {
+     "type": "MuSiQue 4-hop",
+     "n": 405,
+     "diff": 2.0,
+     "ci": [
+      0.7,
+      3.5
+     ],
+     "p_holm": 0.006
+    }
+   ]
+  }
+ },
+ "A_vs_C": {
+  "A_better": 536,
+  "C_better": 935,
+  "tie": 2427,
+  "flips": {
+   "A search / C none": 225,
+   "A cite / C exact": 172,
+   "A search / C cite": 138,
+   "A reason / C exact": 123,
+   "A reason / C cite": 118,
+   "A search / C reason": 106,
+   "A exact / C cite": 84,
+   "A cite / C reason": 64,
+   "A cite / C none": 59,
+   "A reason / C none": 57
+  }
+ },
+ "examples": {
+  "C right, A wrong": [
+   {
+    "type": "HotpotQA other",
+    "question": "Which magazine is published more in a year, Essence or Alt for Damerne?",
+    "gold": "ALT for Damerne",
+    "A": "Essence",
+    "C": "Alt for Damerne",
+    "A_outcome": "reason",
+    "C_outcome": "exact",
+    "A_words": 0,
+    "C_words": 68
+   },
+   {
+    "type": "HotpotQA other",
+    "question": "Seal Harris was born in what county?",
+    "gold": "Polk County",
+    "A": "Cedartown, Georgia",
+    "C": "Polk County",
+    "A_outcome": "search",
+    "C_outcome": "exact",
+    "A_words": 0,
+    "C_words": 191
+   },
+   {
+    "type": "MuSiQue 2-hop",
+    "question": "Who led the military expedition in the province that borders Zhejiang to the south?",
+    "gold": "Chen Zheng",
+    "A": "Chen Zheng and his son Chen Yuanguang",
+    "C": "Chen Zheng",
+    "A_outcome": "reason",
+    "C_outcome": "exact",
+    "A_words": 0,
+    "C_words": 238
+   },
+   {
+    "type": "MuSiQue 2-hop",
+    "question": "Who led the military expedition to where now Min dialects are spoken on border with Zhejiang?",
+    "gold": "Chen Zheng",
+    "A": "Chen Zheng and his son Chen Yuanguang",
+    "C": "Chen Zheng",
+    "A_outcome": "reason",
+    "C_outcome": "exact",
+    "A_words": 0,
+    "C_words": 170
+   },
+   {
+    "type": "MuSiQue 2-hop",
+    "question": "Who was played by the creator of Push, Nevada in Dazed and Confused?",
+    "gold": "Fred O'Bannion",
+    "A": "Ben Affleck",
+    "C": "Fred O'Bannion",
+    "A_outcome": "reason",
+    "C_outcome": "exact",
+    "A_words": 0,
+    "C_words": 68
+   }
+  ],
+  "A right, C wrong": [
+   {
+    "type": "HotpotQA other",
+    "question": "What is the relation between current manager of Chinese club Tianjin Quanjian and Paolo Cannavaro?",
+    "gold": "brother",
+    "A": "Brother",
+    "C": "Paolo Cannavaro is the younger brother of Fabio Cannavaro, who is the current ma",
+    "A_outcome": "exact",
+    "C_outcome": "reason",
+    "A_words": 0,
+    "C_words": 117
+   },
+   {
+    "type": "HotpotQA other",
+    "question": "California joined the Union due to the passage of a package of how many separate bills?",
+    "gold": "five",
+    "A": "five",
+    "C": "5",
+    "A_outcome": "exact",
+    "C_outcome": "reason",
+    "A_words": 0,
+    "C_words": 131
+   },
+   {
+    "type": "MuSiQue 2-hop",
+    "question": "Who was the father of Jujhar Singh's father?",
+    "gold": "Guru Tegh Bahadur",
+    "A": "Guru Tegh Bahadur",
+    "C": "",
+    "A_outcome": "exact",
+    "C_outcome": "none",
+    "A_words": 0,
+    "C_words": 5912
+   },
+   {
+    "type": "MuSiQue 2-hop",
+    "question": "Who was in charge of the state where Graft-De Rijp is located?",
+    "gold": "Johan Remkes",
+    "A": "Johan Remkes",
+    "C": "Mark Rutte",
+    "A_outcome": "exact",
+    "C_outcome": "search",
+    "A_words": 0,
+    "C_words": 420
+   },
+   {
+    "type": "MuSiQue 2-hop",
+    "question": "Which university employed the person that Mach bands are named after?",
+    "gold": "Charles University",
+    "A": "Charles University",
+    "C": "University of Zagreb",
+    "A_outcome": "exact",
+    "C_outcome": "reason",
+    "A_words": 0,
+    "C_words": 958
+   }
+  ]
+ }
+}
