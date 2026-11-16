@@ -1,6 +1,6 @@
 # Design decisions
 
-Agreed 2026-10-04. These fix the agent loop shared by all four conditions (zero-shot, GEPA, GRPO, PERL). Changing any of them needs Kernel and Alfred's sign-off.
+Agreed 2026-10-04. These fix the agent loop shared by all four conditions (zero-shot, GEPA, GRPO, PERL). Kernel approves changes (relaying Alfred's input); no separate formal sign-off.
 
 ## 1. Output format and tool call
 
@@ -51,7 +51,20 @@ For GRPO, the retrieved-token mask covers the tool-response tokens.
 
 ## 2. Seed prompt
 
-[`perl/harness/prompts/seed.txt`](../perl/harness/prompts/seed.txt) is the system prompt. Minimal and generic, as the manuscript says: it describes the task and the output format, with no strategy hints. It is the fixed prompt for zero-shot (D) and GRPO-only (C), and the starting prompt GEPA evolves in B and in PERL's Stage 1. GEPA evolves only this text; the tool definition stays fixed.
+[`perl/harness/prompts/seed.txt`](../perl/harness/prompts/seed.txt) is the system prompt. Revised 2026-10-04 to a generic **deep-research agent** prompt: research the question iteratively (search, read, search again for what is still missing) until there is evidence for every part of the answer, then give a short answer and the supporting paragraph IDs. It stays generic, as the manuscript says: no dataset-specific hints. It is the fixed prompt for zero-shot (D) and GRPO-only (C), and the starting prompt GEPA evolves in B and in PERL's Stage 1. GEPA evolves only this text; the tool definition stays fixed. The `search` tool description is aligned with it ("Each call runs one query; call it again with new queries to gather more evidence") and is identical in the harness (`search_tool.json`) and in training (the `SearchEnv.search` docstring), enforced by a test.
+
+Why: with the first, minimal seed prompt the model rarely searched more than once, and GRPO with a search-depth reward term did not change that in 60 steps (`experiments/dapo_ablation/RESULTS.md`). The deep-research framing changed it directly. Same 50 validation questions, greedy, 4-bit model on a Mac:
+
+| | First seed prompt | Deep-research seed prompt |
+|---|---|---|
+| Searches per question | 0.74 | 1.44 |
+| Questions with 2+ searches | 2 | 23 |
+| Answered without searching | 15 | 3 |
+| Citations of never-retrieved IDs | 19 of 99 | 5 of 110 |
+| Answer F1 / citation F1 | 0.122 / 0.259 | 0.173 / 0.309 |
+| Joint F1 | 0.047 | 0.059 |
+
+Trade-off: a stronger seed raises the zero-shot and GRPO-only baselines and narrows the gap GEPA can close; it applies equally to all conditions. The reward-sparsity and reward-search numbers in decision 3 were measured with the first seed prompt.
 
 ## 3. GRPO reward and dynamic sampling
 
@@ -69,6 +82,12 @@ reward = joint_f1 + 0.05 * answer_f1 + 0.1 * evidence_recall
 The two small terms act as tie-breakers. GRPO compares rollouts only within a group and normalizes by the group's spread, so a 0.05–0.1 bonus separates rollouts that all score `joint_f1` = 0, while staying too small to override a real `joint_f1` difference.
 
 **Dynamic sampling (DAPO, Yu et al., 2025).** A group whose G rollouts all get the same reward gives GRPO no gradient. Such groups are dropped from the training batch and replaced with groups for new questions until the batch is full (in verl: `algorithm.filter_groups`, on the reward). Applies identically to Conditions C and A. **Every generated rollout counts toward the rollout totals in the efficiency table, including the dropped ones.**
+
+**Policy optimization: GRPO as in the manuscript, plus dynamic sampling only.** Decided 2026-10-04.
+- GRPO objective as written in the manuscript (Shao et al., 2024): one clip range ε = 0.2, per-sequence loss normalization (TRL `loss_type="grpo"`), KL penalty kept (β > 0; value set with the hyperparameters).
+- From DAPO, only dynamic sampling is adopted. **Not adopted:** clip-higher (decoupled ε_low/ε_high), token-level loss aggregation, overlong reward shaping, and removing the KL penalty. Ch. III should say "GRPO with DAPO's dynamic sampling", not "DAPO".
+- Evidence: a 4-arm ablation (manuscript GRPO / + clip-higher / + token-level loss / + both; 60 steps each, 1 seed; branch `exp/dapo-ablation`, `experiments/dapo_ablation/RESULTS.md`). Clipping triggered on only 0.1–0.2% of tokens in every arm, and the upper bound that clip-higher relaxes on under 0.1%; entropy did not collapse in any arm; all arms roughly doubled Joint F1 on training rollouts (≈0.05 → 0.09–0.12) and did not separate. With LoRA at lr 1e-5 and 2 updates per batch, the policy moves too little per step for these components to act.
+- Revisit if the final configuration takes many more updates per generation batch or a much higher learning rate, where clipping starts to bind.
 
 ### Evidence: why this reward
 
@@ -104,3 +123,13 @@ The limit is above MuSiQue's maximum of 4 hops, leaving room for retries. GPU co
 The manuscript names the model as both "Qwen3-4B" and "Qwen3-4B-Instruct" (Ch. III C.3, C.5; Appendix A). This checkpoint matches the specific mentions. Avoid `Qwen/Qwen3-4B`, a hybrid model with thinking mode on by default, which adds long reasoning traces and GPU cost per rollout.
 
 Manuscript follow-up: use the full name "Qwen3-4B-Instruct-2507" once in Ch. III and state that thinking mode is not used.
+
+## 6. Training runs on Modal: preemption and checkpointing
+
+Noted 2026-10-04. Not yet implemented; **required before the Sprint 2 GRPO runs.**
+
+- **GPU containers can be preempted at any time.** Modal then reruns the function from the start with the same input. GPU functions cannot be made non-preemptible: Modal's `nonpreemptible` option covers only CPU and memory.
+- **Observed:** in the DAPO-component ablation (4 arms × 60 steps on A100s), one arm was preempted at step 24 and restarted from step 1, losing about 9 minutes of GPU time (~$0.30). A multi-hour GRPO run without checkpoints would lose everything.
+- **Requirement:** GRPO runs save a checkpoint to a Modal volume every ~10 steps (LoRA adapter, optimizer, learning-rate schedule, RNG state, step counter; ~330 MB, keep only the latest) and resume from the latest checkpoint on start, skipping questions already seen so the data order is unchanged. A preemption then costs at most ~10 steps plus ~2 minutes of startup.
+- **Launch detached** (`modal run --detach`), so a run survives the launching client disconnecting. An earlier attempt without `--detach` was stopped when the client exited.
+- **Write metrics every step** to the volume, so partial runs keep their data. Analysis must allow repeated step numbers from restarts.
